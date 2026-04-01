@@ -8,6 +8,14 @@ init
 
 ic_login
 
+require_cmd govc
+
+# govc environment for VMware cleanup
+export GOVC_URL="https://${vCenter_IP_address}"
+export GOVC_USERNAME="${vCenter_username}"
+export GOVC_PASSWORD="${vCenter_password}"
+export GOVC_INSECURE=1
+
 # Helper: delete resource if it exists
 delete_if_exists() {
   local resource_type="$1" resource_id="$2" extra_args="${3:-}"
@@ -23,6 +31,34 @@ delete_if_exists() {
     log_warn "Failed to delete $resource_type $resource_id (may already be gone)"
   fi
 }
+
+# ── VMware cleanup ──
+log_info "Cleaning up VMware VMs"
+
+delete_vmware_vm() {
+  local vm_name="$1"
+  if govc vm.info "$vm_name" &>/dev/null; then
+    log_info "Powering off and deleting VMware VM: $vm_name"
+    govc vm.power -off -force "$vm_name" 2>/dev/null || true
+    govc vm.destroy "$vm_name" 2>/dev/null || true
+    log_info "Deleted VMware VM: $vm_name"
+  else
+    log_warn "VMware VM '$vm_name' not found — skipping"
+  fi
+}
+
+delete_vmware_vm "${VMWARE_L2VPN_HOST_NAME:-l2vpn-host}"
+delete_vmware_vm "${VMWARE_VM_A_NAME:-vm-a}"
+delete_vmware_vm "${VMWARE_VM_B_NAME:-vm-b}"
+
+# Delete NSX segment
+if [[ -n "${NSX_SEGMENT_NAME:-}" ]]; then
+  log_info "Deleting NSX segment: $NSX_SEGMENT_NAME"
+  NSX_AUTH=$(echo -n "${NSX_Manager_username}:${NSX_Manager_password}" | base64)
+  curl -sk -X DELETE "https://${NSX_Manager_IP_address}/policy/api/v1/infra/segments/${NSX_SEGMENT_NAME}" \
+    -H "Authorization: Basic $NSX_AUTH" \
+    -H "Content-Type: application/json" 2>/dev/null || log_warn "Failed to delete NSX segment"
+fi
 
 # Delete migrated VSI if it exists (from migration test)
 if [[ -n "${MIGRATED_VSI_ID:-}" ]]; then
