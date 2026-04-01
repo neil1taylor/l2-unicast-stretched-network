@@ -1,47 +1,61 @@
 #!/usr/bin/env bash
-# Stage 5: Verify BGP session and route exchange
+# Stage 5: VXLAN and bridge health check (replaces BGP verification)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../lib/common.sh"
 source "${SCRIPT_DIR}/../lib/ssh.sh"
 init
 
-log_info "Stage 5: BGP Session Verification"
+log_info "Stage 5: VXLAN/Bridge Health Check"
 
 FAILURES=0
 
-# Check BGP summary
-BGP_SUMMARY=$(run_on_vsi "$L2VPN_PRIVATE_IP" "vtysh -c 'show bgp summary' 2>/dev/null")
-log_info "BGP Summary:"
-echo "$BGP_SUMMARY"
+# Check VXLAN counters on VPC side
+VXLAN_STATS=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ip -s link show vxlan0 2>/dev/null")
+log_info "VXLAN stats (VPC side):"
+echo "$VXLAN_STATS"
 
-# Check if peer is established (PfxRcd is column 10, not the last column)
-# The last column is the Description which may be empty, so $NF can land on it
-PEER_STATE=$(echo "$BGP_SUMMARY" | grep "$TUNNEL_REMOTE_IP" | awk '{print $(NF-1)}')
-if [[ "$PEER_STATE" =~ ^[0-9]+$ ]] && [[ "$PEER_STATE" -gt 0 ]]; then
-  log_pass "BGP peer $TUNNEL_REMOTE_IP is Established (PfxRcd: $PEER_STATE)"
+# Check for TX/RX bytes > 0 (indicates traffic is flowing)
+RX_BYTES=$(run_on_vsi "$L2VPN_PRIVATE_IP" "cat /sys/class/net/vxlan0/statistics/rx_bytes 2>/dev/null || echo 0")
+TX_BYTES=$(run_on_vsi "$L2VPN_PRIVATE_IP" "cat /sys/class/net/vxlan0/statistics/tx_bytes 2>/dev/null || echo 0")
+
+if [[ "$RX_BYTES" -gt 0 && "$TX_BYTES" -gt 0 ]]; then
+  log_pass "VXLAN traffic flowing: RX=${RX_BYTES} bytes, TX=${TX_BYTES} bytes"
 else
-  log_fail "BGP peer $TUNNEL_REMOTE_IP is NOT Established (state: $PEER_STATE)"
+  log_warn "VXLAN traffic counters low: RX=${RX_BYTES}, TX=${TX_BYTES} (may need more traffic)"
+fi
+
+# Check bridge FDB entry count
+FDB_TOTAL=$(run_on_vsi "$L2VPN_PRIVATE_IP" "bridge fdb show | wc -l")
+FDB_DYNAMIC=$(run_on_vsi "$L2VPN_PRIVATE_IP" "bridge fdb show | grep -v permanent | grep -v '00:00:00:00:00:00' | wc -l")
+log_info "Bridge FDB: $FDB_TOTAL total entries, $FDB_DYNAMIC dynamic"
+
+if [[ "$FDB_DYNAMIC" -gt 0 ]]; then
+  log_pass "Bridge has learned $FDB_DYNAMIC dynamic MAC entries"
+else
+  log_fail "No dynamic FDB entries — bridge may not be learning"
   FAILURES=$((FAILURES + 1))
 fi
 
-# Check received routes
-BGP_ROUTES=$(run_on_vsi "$L2VPN_PRIVATE_IP" "vtysh -c 'show ip route bgp' 2>/dev/null")
-log_info "BGP Routes:"
-echo "$BGP_ROUTES"
+# Check neigh_suppress stats
+NEIGH_SUPPRESS=$(run_on_vsi "$L2VPN_PRIVATE_IP" "bridge link show dev vxlan0 2>/dev/null")
+log_info "Bridge link (vxlan0): $NEIGH_SUPPRESS"
 
-# Verify on-prem /32 routes are received
-for VM_IP in "$VMWARE_VM_A_IP" "$VMWARE_VM_B_IP"; do
-  if echo "$BGP_ROUTES" | grep -q "$VM_IP"; then
-    log_pass "BGP route received: ${VM_IP}/32"
-  else
-    log_fail "BGP route NOT received: ${VM_IP}/32"
-    FAILURES=$((FAILURES + 1))
-  fi
-done
+# Check bridge is healthy (all ports forwarding)
+BR_PORTS=$(run_on_vsi "$L2VPN_PRIVATE_IP" "bridge link show 2>/dev/null")
+log_info "Bridge ports:"
+echo "$BR_PORTS"
+
+PORT_COUNT=$(run_on_vsi "$L2VPN_PRIVATE_IP" "bridge link show | wc -l")
+if [[ "$PORT_COUNT" -ge 2 ]]; then
+  log_pass "Bridge has $PORT_COUNT ports attached"
+else
+  log_fail "Bridge has only $PORT_COUNT port(s), expected at least 2 (eth + vxlan0)"
+  FAILURES=$((FAILURES + 1))
+fi
 
 if [[ "$FAILURES" -eq 0 ]]; then
-  log_pass "Stage 5 PASSED: BGP session up, routes exchanged"
+  log_pass "Stage 5 PASSED: VXLAN and bridge healthy"
 else
   log_fail "Stage 5 FAILED: $FAILURES check(s) failed"
   exit 1

@@ -1,39 +1,65 @@
 #!/usr/bin/env bash
-# Stage 1: Verify WireGuard tunnel connectivity
+# Stage 1: Verify VXLAN tunnel and bridge connectivity
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../lib/common.sh"
 source "${SCRIPT_DIR}/../lib/ssh.sh"
 init
 
-log_info "Stage 1: Tunnel Connectivity"
+log_info "Stage 1: VXLAN + Bridge Connectivity"
 
-# Verify tunnel interface exists
-TUNNEL_EXISTS=$(run_on_vsi "$L2VPN_PRIVATE_IP" "sudo wg show wg0 2>/dev/null | wc -l")
-if [[ "$TUNNEL_EXISTS" -eq 0 ]]; then
-  log_fail "WireGuard tunnel wg0 does not exist on L2 VPN VSI"
-  exit 1
+FAILURES=0
+
+# Verify vxlan0 interface exists on VPC side
+VXLAN_EXISTS=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ip link show vxlan0 2>/dev/null | wc -l")
+if [[ "$VXLAN_EXISTS" -gt 0 ]]; then
+  log_pass "vxlan0 interface exists on L2 VPN VSI"
+else
+  log_fail "vxlan0 interface does NOT exist on L2 VPN VSI"
+  FAILURES=$((FAILURES + 1))
 fi
-log_pass "WireGuard tunnel wg0 exists"
 
-# Verify tunnel IP is assigned
-TUNNEL_IP=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ip addr show wg0 | grep -oE 'inet [0-9.]+' | awk '{print \$2}'")
-if [[ "$TUNNEL_IP" != "$TUNNEL_LOCAL_IP" ]]; then
-  log_fail "Tunnel IP is $TUNNEL_IP, expected $TUNNEL_LOCAL_IP"
-  exit 1
+# Verify br0 bridge exists on VPC side
+BR_EXISTS=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ip link show br0 2>/dev/null | wc -l")
+if [[ "$BR_EXISTS" -gt 0 ]]; then
+  log_pass "br0 bridge exists on L2 VPN VSI"
+else
+  log_fail "br0 bridge does NOT exist on L2 VPN VSI"
+  FAILURES=$((FAILURES + 1))
 fi
-log_pass "Tunnel IP: $TUNNEL_IP"
 
-# Ping remote tunnel endpoint
-PING_RESULT=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ping -c 4 -W 5 $TUNNEL_REMOTE_IP 2>&1" || true)
+# Verify neigh_suppress is enabled
+NEIGH_SUPPRESS=$(run_on_vsi "$L2VPN_PRIVATE_IP" "bridge link show dev vxlan0 2>/dev/null | grep -c 'neigh_suppress on'" || echo "0")
+if [[ "$NEIGH_SUPPRESS" -gt 0 ]]; then
+  log_pass "neigh_suppress enabled on vxlan0"
+else
+  log_fail "neigh_suppress NOT enabled on vxlan0"
+  FAILURES=$((FAILURES + 1))
+fi
+
+# Verify vxlan0 is part of br0
+VXLAN_MASTER=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ip link show vxlan0 | grep -oP 'master \K\S+'")
+if [[ "$VXLAN_MASTER" == "br0" ]]; then
+  log_pass "vxlan0 is attached to br0"
+else
+  log_fail "vxlan0 master is '$VXLAN_MASTER', expected 'br0'"
+  FAILURES=$((FAILURES + 1))
+fi
+
+# Ping VMware L2 VPN Host from VPC side (via bridge)
+PING_RESULT=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ping -c 4 -W 5 $VMWARE_L2VPN_HOST_IP 2>&1" || true)
 LOSS=$(echo "$PING_RESULT" | grep -oE '[0-9]+% packet loss' | grep -oE '^[0-9]+')
 
 if [[ "$LOSS" == "0" ]]; then
-  log_pass "Tunnel ping to $TUNNEL_REMOTE_IP: 0% packet loss"
+  log_pass "Ping to VMware L2 VPN Host ($VMWARE_L2VPN_HOST_IP): 0% loss"
 else
-  log_fail "Tunnel ping to $TUNNEL_REMOTE_IP: ${LOSS}% packet loss"
-  echo "$PING_RESULT"
-  exit 1
+  log_fail "Ping to VMware L2 VPN Host ($VMWARE_L2VPN_HOST_IP): ${LOSS}% loss"
+  FAILURES=$((FAILURES + 1))
 fi
 
-log_pass "Stage 1 PASSED: Tunnel is up and reachable"
+if [[ "$FAILURES" -eq 0 ]]; then
+  log_pass "Stage 1 PASSED: VXLAN bridge is up and reachable"
+else
+  log_fail "Stage 1 FAILED: $FAILURES check(s) failed"
+  exit 1
+fi

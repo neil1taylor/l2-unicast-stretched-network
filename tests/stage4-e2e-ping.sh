@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage 4: End-to-end ping between VPC and on-premises
+# Stage 4: End-to-end ping between VPC and on-premises (via VXLAN bridge)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../lib/common.sh"
