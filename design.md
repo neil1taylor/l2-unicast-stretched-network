@@ -249,23 +249,20 @@ bridge fdb show dev vxlan0 | grep -v permanent
 
 ---
 
-## Stage 3 — Verify ARP Proxy
+## Stage 3 — Verify ARP Suppression
 
 ```bash
 # On Test VSI — flush ARP cache and watch
 ip neigh flush all
-tcpdump -i eth0 arp &
+tcpdump -i vxlan0 arp &
 ping -c 1 192.168.10.50
 
-# Expected: ARP reply for 192.168.10.50 shows L2 VPN VSI MAC, not VMware VM MAC
-arp -n | grep 192.168.10.50
-
-# On L2 VPN VSI simultaneously
-tcpdump -i eth0 arp
-tcpdump -i tun0 icmp
+# Expected: ARP reply received but NO ARP packets on vxlan0 (bridge answers locally)
+# Check bridge neighbor cache
+bridge neigh show dev vxlan0
 ```
 
-**Pass criteria:** ARP reply for the on-prem IP contains the L2 VPN VSI's MAC address.
+**Pass criteria:** ARP reply received by test VSI, but no ARP traffic crosses vxlan0 (bridge answers from neighbor cache).
 
 ---
 
@@ -280,67 +277,29 @@ ping -c 10 192.168.10.10
 
 # Capture on L2 VPN VSI to confirm forwarding
 tcpdump -i eth0 host 192.168.10.10 &
-tcpdump -i tun0 host 192.168.10.50 &
+tcpdump -i vxlan0 host 192.168.10.50 &
 ping -c 10 192.168.10.50
 ```
 
-**Pass criteria:** Packets arrive on `eth0`, are forwarded out `tun0` — confirming the MAC decision engine is working.
+**Pass criteria:** Packets arrive on `eth0`, are forwarded out `vxlan0` — confirming the MAC decision engine is working.
 
 ---
 
-## Stage 5 — Dynamic Control Plane with frr BGP
-
-Replace static ARP/route entries with a BGP control plane so that host routes are advertised and withdrawn automatically as VMs migrate.
-
-### Install frr
+## Stage 5 — VXLAN/Bridge Health Check
 
 ```bash
-apt-get install -y frr
-# Enable BGP daemon
-sed -i 's/bgpd=no/bgpd=yes/' /etc/frr/daemons
-systemctl restart frr
-```
+# Check VXLAN interface stats
+ip -s link show vxlan0
 
-### VPC Side frr config (`/etc/frr/frr.conf`)
+# Check bridge FDB entries and health
+bridge fdb show
+bridge link show
 
-```
-router bgp 65001
- bgp router-id 169.254.100.1
- neighbor 169.254.100.2 remote-as 65002
- neighbor 169.254.100.2 description vmware-l2vpn-host
- !
- address-family ipv4 unicast
-  network 192.168.10.10/32
-  network 192.168.10.20/32
-  neighbor 169.254.100.2 activate
-  neighbor 169.254.100.2 soft-reconfiguration inbound
- exit-address-family
-!
-```
+# Verify neigh_suppress
+bridge link show dev vxlan0 | grep neigh_suppress
 
-### VMware Side frr config (`/etc/frr/frr.conf`)
-
-```
-router bgp 65002
- bgp router-id 169.254.100.2
- neighbor 169.254.100.1 remote-as 65001
- neighbor 169.254.100.1 description vpc-l2vpn-vsi
- !
- address-family ipv4 unicast
-  network 192.168.10.50/32
-  network 192.168.10.60/32
-  neighbor 169.254.100.1 activate
-  neighbor 169.254.100.1 soft-reconfiguration inbound
- exit-address-family
-!
-```
-
-### Verify BGP Session
-
-```bash
-vtysh -c "show bgp summary"
-vtysh -c "show bgp ipv4 unicast"
-vtysh -c "show ip route bgp"
+# Check bridge port count
+bridge link show | wc -l
 ```
 
 ---
@@ -351,24 +310,15 @@ This validates that when a VM moves from VMware to VPC, traffic follows it with 
 
 ```bash
 # Step 1: Spin up new VSI in VPC with the migrated VM IP as secondary
-ibmcloud is instance-network-interface-floating-ip-add <instance-id> <nic-id>
 # Or add 192.168.10.50 as a secondary IP on the NI
 
-# Step 2: On VMware side frr — withdraw the /32
-vtysh
-  conf t
-  router bgp 65002
-  address-family ipv4 unicast
-  no network 192.168.10.50/32
-  exit
+# Step 2: Power off VMware VM-A via vCenter API
+# MAC ages out of VMware-side bridge FDB
 
-# Step 3: On VPC side — confirm route is withdrawn
-vtysh -c "show ip route 192.168.10.50"
-
-# Step 4: Send gratuitous ARP to flush stale entries on both sides
+# Step 3: Send gratuitous ARP to update bridge FDB
 arping -c 3 -A -I eth0 192.168.10.50
 
-# Step 5: Confirm traffic now reaches VPC VSI not VMware VM
+# Step 4: Confirm traffic now reaches VPC VSI not VMware VM
 ping -c 5 192.168.10.50
 ```
 
@@ -491,13 +441,13 @@ esxcli network ip interface list | grep -E "Name|MTU"
 
 | What to Check | Tool | Where to Run |
 |---|---|---|
-| Tunnel health | `ping 169.254.100.x` | Both gateways |
+| Tunnel health | `ping <remote-bridge-ip>` | Both gateways |
 | ARP proxy firing | `tcpdump -i eth0 arp` | L2 VPN VSI |
-| Tunnel forwarding | `tcpdump -i tun0` | Both gateways |
+| Tunnel forwarding | `tcpdump -i vxlan0` | Both gateways |
 | End-to-end latency | `ping -i 0.2 -c 100` | Test VSI / Test VM |
 | MAC seen by hosts | `arp -n` | Test VSI / Test VM |
-| BGP session state | `vtysh -c "show bgp summary"` | Both gateways |
-| /32 routes active | `vtysh -c "show ip route bgp"` | Both gateways |
+| BGP session state | `bridge link show dev vxlan0` | Both gateways |
+| /32 routes active | `bridge fdb show dev vxlan0` | Both gateways |
 | VPC custom routes | `ibmcloud is vpc-routing-table-routes` | CLI |
 | IP spoofing enabled | `ibmcloud is instance-network-interface` | CLI |
 | SG rules | `ibmcloud is security-group-rules <sg-id>` | CLI |
@@ -513,10 +463,10 @@ esxcli network ip interface list | grep -E "Name|MTU"
 |---|---|---|
 | Ping fails, no ARP reply | Proxy ARP not enabled | `echo 1 > /proc/sys/net/ipv4/conf/eth0/proxy_arp` |
 | ARP reply has wrong MAC | Traffic bypassing L2 VPN VSI | Check egress CR is attached to correct routing table |
-| Tunnel ping fails | SG blocking GRE (protocol 47) | Add SG rule for protocol 47 from remote IP |
+| Tunnel ping fails | SG blocking UDP 4789 | Add SG rule for UDP 4789 from remote IP |
 | Forwarded packets dropped by VPC | IP spoofing disabled on L2 VPN VSI NI | `ibmcloud is instance-network-interface-update ... --allow-ip-spoofing true` |
-| BGP session down | Firewall blocking TCP 179 on tunnel | Check SG and host firewall rules |
-| Migration: traffic still going on-prem | /32 not withdrawn, stale ARP | Withdraw BGP route, send GARP with `arping -A` |
+| Bridge not forwarding | neigh_suppress not enabled or port not attached | `bridge link set dev vxlan0 neigh_suppress on` |
+| Migration: traffic still going on-prem | Stale bridge FDB entry, no GARP sent | Send GARP with `arping -A`, wait for FDB age-out |
 | MTU issues | GRE overhead not accounted for | Set MTU 1476 on tun0 (1500 - 24 byte GRE header) |
 
 ---
@@ -525,13 +475,11 @@ esxcli network ip interface list | grep -E "Name|MTU"
 
 | Encapsulation | Overhead | Recommended Inner MTU |
 |---|---|---|
-| GRE | 24 bytes | 1476 |
-| GRE + IPSec | ~58 bytes | 1442 |
 | VXLAN | 50 bytes | 1450 |
 
 ```bash
 # Set tunnel MTU
-ip link set tun0 mtu 1476
+ip link set vxlan0 mtu 1450
 
 # Test MTU path
 ping -M do -s 1452 -c 4 192.168.10.50
@@ -544,6 +492,5 @@ ping -M do -s 1452 -c 4 192.168.10.50
 
 - IBM Cloud VPC Custom Routes: https://cloud.ibm.com/docs/vpc?topic=vpc-create-vpc-route
 - IBM Cloud VPC IP Spoofing: https://cloud.ibm.com/docs/vpc?topic=vpc-ip-spoofing-about
-- frr BGP documentation: https://docs.frrouting.org/en/latest/bgp.html
 - NSX-T API Reference: https://developer.vmware.com/apis/nsx-t
 - VMware PowerCLI Reference: https://developer.vmware.com/docs/powercli
