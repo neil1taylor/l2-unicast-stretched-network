@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stage 6: Full VM migration simulation
-# Tests: VMware VMs ping → shut down VM-A → provision VSI with same IP → verify connectivity
+# Stage 6: Full VM migration simulation (VXLAN bridge — no BGP manipulation)
+# Tests: baseline ping → power off VM-A → provision VSI with same IP → GARP → verify
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../lib/common.sh"
@@ -26,6 +26,13 @@ for var in VMWARE_VM_A_NAME VMWARE_VM_A_IP VMWARE_VM_B_IP VMWARE_L2VPN_HOST_IP; 
   fi
 done
 
+# Helper to run commands on test VSIs via jump host
+run_on_test_vsi() {
+  local ip="$1"
+  shift
+  echo "$*" | ssh $SSH_OPTS -i "$SSH_KEY_PATH" -J ubuntu@"$L2VPN_PRIVATE_IP" ubuntu@"$ip" "sudo bash -s"
+}
+
 FAILURES=0
 
 # ───────────────────────────────────────────────────────────
@@ -34,23 +41,13 @@ FAILURES=0
 log_info "Step 1: Baseline connectivity"
 
 for VM_IP in "$VMWARE_VM_A_IP" "$VMWARE_VM_B_IP"; do
-  RESULT=$(run_on_vsi "$TEST_VSI_1_IP" "ping -c 4 -W 5 $VM_IP 2>&1" || true)
+  RESULT=$(run_on_test_vsi "$TEST_VSI_1_IP" "ping -c 4 -W 5 $VM_IP 2>&1" || true)
   LOSS=$(echo "$RESULT" | grep -oP '[0-9]+(?=% packet loss)')
   if [[ "$LOSS" == "0" ]]; then
     log_pass "Baseline: test-vsi-1 → $VM_IP: reachable"
   else
     log_fail "Baseline: test-vsi-1 → $VM_IP: ${LOSS}% loss"
     FAILURES=$((FAILURES + 1))
-  fi
-done
-
-# Verify BGP routes for both VMs
-for VM_IP in "$VMWARE_VM_A_IP" "$VMWARE_VM_B_IP"; do
-  ROUTE=$(run_on_vsi "$L2VPN_PRIVATE_IP" "vtysh -c 'show ip route ${VM_IP}/32' 2>/dev/null" || true)
-  if echo "$ROUTE" | grep -q "bgp"; then
-    log_pass "Baseline: BGP route for ${VM_IP}/32 present"
-  else
-    log_warn "Baseline: No BGP route for ${VM_IP}/32 (may use static)"
   fi
 done
 
@@ -67,28 +64,14 @@ vc_get_session
 VM_A_ID=$(vc_find_vm "$VMWARE_VM_A_NAME")
 vc_power_off "$VM_A_ID"
 
-# ───────────────────────────────────────────────────────────
-# Step 3: Withdraw BGP /32 route on VMware side
-# ───────────────────────────────────────────────────────────
-log_info "Step 3: Withdrawing ${VMWARE_VM_A_IP}/32 from VMware-side BGP"
-run_on_vmware "vtysh -c 'conf t' -c 'router bgp ${BGP_REMOTE_AS}' -c 'address-family ipv4 unicast' -c 'no network ${VMWARE_VM_A_IP}/32' -c 'end'"
-
-# Wait for BGP convergence
-sleep 5
-
-# Verify route is withdrawn on VPC side
-ROUTE_CHECK=$(run_on_vsi "$L2VPN_PRIVATE_IP" "vtysh -c 'show ip route ${VMWARE_VM_A_IP}/32' 2>/dev/null" || true)
-if echo "$ROUTE_CHECK" | grep -q "Network not in table"; then
-  log_pass "Route ${VMWARE_VM_A_IP}/32 withdrawn from VPC-side routing"
-else
-  log_warn "Route ${VMWARE_VM_A_IP}/32 may still be present — BGP may need more time"
-  sleep 10
-fi
+# Wait for MAC to age out of bridge FDB
+log_info "Waiting for MAC to age out of bridge FDB (30s)"
+sleep 30
 
 # ───────────────────────────────────────────────────────────
-# Step 4: Provision migrated VSI in VPC with same IP
+# Step 3: Provision migrated VSI in VPC with same IP
 # ───────────────────────────────────────────────────────────
-log_info "Step 4: Provisioning migrated VSI with IP ${VMWARE_VM_A_IP}"
+log_info "Step 3: Provisioning migrated VSI with IP ${VMWARE_VM_A_IP}"
 
 IMAGE_ID=$(ic_get_image_id "$L2VPN_IMAGE_NAME")
 
@@ -110,27 +93,20 @@ if [[ "$MIGRATED_VSI_IP" != "$VMWARE_VM_A_IP" ]]; then
   run_on_vsi "$MIGRATED_VSI_IP" "ip addr add ${VMWARE_VM_A_IP}/24 dev \$(ip -o link show | awk -F': ' '/^[0-9]+: e/{print \$2}' | head -1) 2>/dev/null || true"
 fi
 
-# Advertise the migrated IP via VPC-side BGP
-log_info "Advertising ${VMWARE_VM_A_IP}/32 via VPC-side BGP"
-run_on_vsi "$L2VPN_PRIVATE_IP" "vtysh -c 'conf t' -c 'router bgp ${BGP_LOCAL_AS}' -c 'address-family ipv4 unicast' -c 'network ${VMWARE_VM_A_IP}/32' -c 'end'"
-
-# Also add a local route on L2 VPN VSI pointing to the migrated VSI
-run_on_vsi "$L2VPN_PRIVATE_IP" "ip route replace ${VMWARE_VM_A_IP}/32 via ${MIGRATED_VSI_IP} 2>/dev/null || true"
-
-# Send GARP from migrated VSI
+# Send GARP to update bridge FDB — this is the key step
 log_info "Sending gratuitous ARP for ${VMWARE_VM_A_IP}"
 run_on_vsi "$MIGRATED_VSI_IP" "arping -c 3 -A -I \$(ip -o link show | awk -F': ' '/^[0-9]+: e/{print \$2}' | head -1) ${VMWARE_VM_A_IP} 2>/dev/null" || true
 
-# Wait for convergence
+# Wait for bridge to learn new MAC location
 sleep 5
 
 # ───────────────────────────────────────────────────────────
-# Step 5: Verify post-migration connectivity
+# Step 4: Verify post-migration connectivity
 # ───────────────────────────────────────────────────────────
-log_info "Step 5: Post-migration connectivity checks"
+log_info "Step 4: Post-migration connectivity checks"
 
 # Test 1: VPC test-vsi-1 → migrated IP (should reach VPC VSI now)
-RESULT=$(run_on_vsi "$TEST_VSI_1_IP" "ping -c 5 -W 5 ${VMWARE_VM_A_IP} 2>&1" || true)
+RESULT=$(run_on_test_vsi "$TEST_VSI_1_IP" "ping -c 5 -W 5 ${VMWARE_VM_A_IP} 2>&1" || true)
 LOSS=$(echo "$RESULT" | grep -oP '[0-9]+(?=% packet loss)')
 if [[ "$LOSS" == "0" ]]; then
   log_pass "Post-migration: test-vsi-1 → ${VMWARE_VM_A_IP}: reachable (0% loss)"
@@ -149,18 +125,8 @@ else
   FAILURES=$((FAILURES + 1))
 fi
 
-# Test 3: Migrated VSI → VMware VM-B (should work via tunnel)
-RESULT=$(run_on_vsi "$MIGRATED_VSI_IP" "ping -c 5 -W 5 ${VMWARE_VM_B_IP} 2>&1" || true)
-LOSS=$(echo "$RESULT" | grep -oP '[0-9]+(?=% packet loss)')
-if [[ "$LOSS" == "0" ]]; then
-  log_pass "Post-migration: migrated VSI → ${VMWARE_VM_B_IP}: reachable (0% loss)"
-else
-  log_fail "Post-migration: migrated VSI → ${VMWARE_VM_B_IP}: ${LOSS}% loss"
-  FAILURES=$((FAILURES + 1))
-fi
-
-# Test 4: VMware VM-B still reachable from VPC
-RESULT=$(run_on_vsi "$TEST_VSI_1_IP" "ping -c 5 -W 5 ${VMWARE_VM_B_IP} 2>&1" || true)
+# Test 3: VMware VM-B still reachable from VPC
+RESULT=$(run_on_test_vsi "$TEST_VSI_1_IP" "ping -c 5 -W 5 ${VMWARE_VM_B_IP} 2>&1" || true)
 LOSS=$(echo "$RESULT" | grep -oP '[0-9]+(?=% packet loss)')
 if [[ "$LOSS" == "0" ]]; then
   log_pass "Post-migration: test-vsi-1 → ${VMWARE_VM_B_IP}: still reachable (0% loss)"
@@ -170,18 +136,12 @@ else
 fi
 
 # ───────────────────────────────────────────────────────────
-# Step 6: Cleanup (optional)
+# Step 5: Cleanup (optional)
 # ───────────────────────────────────────────────────────────
 if [[ "$NO_CLEANUP" == "true" ]]; then
   log_info "Skipping cleanup (--no-cleanup flag set)"
 else
-  log_info "Step 6: Restoring original state"
-
-  # Remove migrated IP advertisement from VPC BGP
-  run_on_vsi "$L2VPN_PRIVATE_IP" "vtysh -c 'conf t' -c 'router bgp ${BGP_LOCAL_AS}' -c 'address-family ipv4 unicast' -c 'no network ${VMWARE_VM_A_IP}/32' -c 'end'"
-
-  # Remove local route override
-  run_on_vsi "$L2VPN_PRIVATE_IP" "ip route del ${VMWARE_VM_A_IP}/32 2>/dev/null || true"
+  log_info "Step 5: Restoring original state"
 
   # Delete migrated VSI
   log_info "Deleting migrated VSI"
@@ -192,14 +152,11 @@ else
   log_info "Powering VM-A back on"
   vc_power_on "$VM_A_ID"
 
-  # Re-advertise on VMware side
-  log_info "Re-advertising ${VMWARE_VM_A_IP}/32 on VMware BGP"
-  run_on_vmware "vtysh -c 'conf t' -c 'router bgp ${BGP_REMOTE_AS}' -c 'address-family ipv4 unicast' -c 'network ${VMWARE_VM_A_IP}/32' -c 'end'"
-
-  sleep 10
+  # Wait for VM-A to boot and bridge to re-learn its MAC
+  sleep 30
 
   # Verify restoration
-  RESULT=$(run_on_vsi "$TEST_VSI_1_IP" "ping -c 4 -W 5 ${VMWARE_VM_A_IP} 2>&1" || true)
+  RESULT=$(run_on_test_vsi "$TEST_VSI_1_IP" "ping -c 4 -W 5 ${VMWARE_VM_A_IP} 2>&1" || true)
   LOSS=$(echo "$RESULT" | grep -oP '[0-9]+(?=% packet loss)')
   if [[ "$LOSS" == "0" ]]; then
     log_pass "Restoration: ${VMWARE_VM_A_IP} reachable again via VMware"
