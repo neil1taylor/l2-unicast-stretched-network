@@ -51,13 +51,30 @@ delete_vmware_vm "${VMWARE_L2VPN_HOST_NAME:-l2vpn-host}"
 delete_vmware_vm "${VMWARE_VM_A_NAME:-vm-a}"
 delete_vmware_vm "${VMWARE_VM_B_NAME:-vm-b}"
 
+# NSX cleanup helper
+NSX_AUTH=$(echo -n "${NSX_Manager_username}:${NSX_Manager_password}" | base64)
+nsx_delete() {
+  local path="$1" name="$2"
+  log_info "Deleting NSX $name"
+  curl -sk -X DELETE "https://${NSX_Manager_IP_address}${path}" \
+    -H "Authorization: Basic $NSX_AUTH" \
+    -H "Content-Type: application/json" 2>/dev/null || log_warn "Failed to delete NSX $name"
+}
+
 # Delete NSX segment
 if [[ -n "${NSX_SEGMENT_NAME:-}" ]]; then
-  log_info "Deleting NSX segment: $NSX_SEGMENT_NAME"
-  NSX_AUTH=$(echo -n "${NSX_Manager_username}:${NSX_Manager_password}" | base64)
-  curl -sk -X DELETE "https://${NSX_Manager_IP_address}/policy/api/v1/infra/segments/${NSX_SEGMENT_NAME}" \
-    -H "Authorization: Basic $NSX_AUTH" \
-    -H "Content-Type: application/json" 2>/dev/null || log_warn "Failed to delete NSX segment"
+  nsx_delete "/policy/api/v1/infra/segments/${NSX_SEGMENT_NAME}" "segment ${NSX_SEGMENT_NAME}"
+  sleep 5
+fi
+
+# Delete T1 gateway firewall policy
+if [[ -n "${NSX_T1_GATEWAY:-}" ]]; then
+  nsx_delete "/policy/api/v1/infra/domains/default/gateway-policies/${NSX_T1_GATEWAY}-allow" "T1 firewall policy"
+fi
+
+# Delete T1 gateway (must be after segment deletion)
+if [[ -n "${NSX_T1_GATEWAY:-}" ]]; then
+  nsx_delete "/policy/api/v1/infra/tier-1s/${NSX_T1_GATEWAY}" "T1 gateway ${NSX_T1_GATEWAY}"
 fi
 
 # Delete migrated VSI if it exists (from migration test)

@@ -37,56 +37,105 @@ export GOVC_DATACENTER
 log_info "Datacenter: $GOVC_DATACENTER"
 
 # ═══════════════════════════════════════════════════
-# Step 1: Create NSX-T overlay segment (192.168.10.0/24)
+# Step 1a: Create NSX-T T1 gateway connected to T0
 # ═══════════════════════════════════════════════════
-SEGMENT_NAME="l2ext-192-168-10-0"
-SEGMENT_GW="192.168.10.1/24"
-T1_GATEWAY="T1-workload-vcsvsan"
-OVERLAY_TZ="vcsvsan-tz-vm-overlay"
+log_info "Checking for existing T1 gateway '$NSX_T1_GATEWAY'"
+T1_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-1s/${NSX_T1_GATEWAY}" 2>/dev/null | jq -r '.id // empty')
 
-log_info "Checking for existing segment '$SEGMENT_NAME'"
-EXISTING=$(nsx_api GET "/policy/api/v1/infra/segments/${SEGMENT_NAME}" 2>/dev/null | jq -r '.id // empty')
+if [[ -n "$T1_EXISTS" ]]; then
+  log_info "T1 gateway '$NSX_T1_GATEWAY' already exists"
+else
+  log_info "Creating T1 gateway: $NSX_T1_GATEWAY → $NSX_T0_GATEWAY"
+  nsx_api PATCH "/policy/api/v1/infra/tier-1s/${NSX_T1_GATEWAY}" -d "{
+    \"display_name\": \"${NSX_T1_GATEWAY}\",
+    \"tier0_path\": \"/infra/tier-0s/${NSX_T0_GATEWAY}\",
+    \"route_advertisement_types\": [\"TIER1_CONNECTED\", \"TIER1_STATIC_ROUTES\"],
+    \"failover_mode\": \"NON_PREEMPTIVE\"
+  }"
+
+  sleep 3
+  T1_VERIFY=$(nsx_api GET "/policy/api/v1/infra/tier-1s/${NSX_T1_GATEWAY}" | jq -r '.id // empty')
+  if [[ -n "$T1_VERIFY" ]]; then
+    log_pass "T1 gateway created: $NSX_T1_GATEWAY"
+  else
+    log_error "Failed to create T1 gateway"
+    exit 1
+  fi
+fi
+
+# ═══════════════════════════════════════════════════
+# Step 1b: Add allow-all gateway firewall on T1
+# ═══════════════════════════════════════════════════
+T1_FW_POLICY="${NSX_T1_GATEWAY}-allow"
+log_info "Ensuring gateway firewall policy '$T1_FW_POLICY' on T1"
+T1_FW_EXISTS=$(nsx_api GET "/policy/api/v1/infra/domains/default/gateway-policies/${T1_FW_POLICY}" 2>/dev/null | jq -r '.id // empty')
+
+if [[ -n "$T1_FW_EXISTS" ]]; then
+  log_info "T1 gateway firewall policy '$T1_FW_POLICY' already exists"
+else
+  log_info "Creating allow-all gateway firewall on T1"
+  nsx_api PATCH "/policy/api/v1/infra/domains/default/gateway-policies/${T1_FW_POLICY}" -d "{
+    \"display_name\": \"${T1_FW_POLICY}\",
+    \"category\": \"LocalGatewayRules\",
+    \"rules\": [{
+      \"display_name\": \"allow-all\",
+      \"action\": \"ALLOW\",
+      \"source_groups\": [\"ANY\"],
+      \"destination_groups\": [\"ANY\"],
+      \"services\": [\"ANY\"],
+      \"scope\": [\"/infra/tier-1s/${NSX_T1_GATEWAY}\"],
+      \"sequence_number\": 1
+    }]
+  }"
+  log_pass "T1 gateway firewall allow-all created"
+fi
+
+# ═══════════════════════════════════════════════════
+# Step 1c: Create NSX-T overlay segment on the T1
+# ═══════════════════════════════════════════════════
+log_info "Checking for existing segment '$NSX_SEGMENT_NAME'"
+EXISTING=$(nsx_api GET "/policy/api/v1/infra/segments/${NSX_SEGMENT_NAME}" 2>/dev/null | jq -r '.id // empty')
 
 if [[ -n "$EXISTING" ]]; then
-  log_info "Segment '$SEGMENT_NAME' already exists"
+  log_info "Segment '$NSX_SEGMENT_NAME' already exists"
 else
-  log_info "Creating NSX-T overlay segment: $SEGMENT_NAME ($SEGMENT_GW)"
+  log_info "Creating NSX-T overlay segment: $NSX_SEGMENT_NAME ($NSX_SEGMENT_GW)"
 
   # Get overlay transport zone path
   TZ_PATH=$(nsx_api GET "/policy/api/v1/infra/sites/default/enforcement-points/default/transport-zones" | \
-    jq -r ".results[] | select(.display_name==\"$OVERLAY_TZ\") | .path")
+    jq -r ".results[] | select(.display_name==\"$NSX_OVERLAY_TZ\") | .path")
 
   if [[ -z "$TZ_PATH" ]]; then
-    log_error "Transport zone '$OVERLAY_TZ' not found"
+    log_error "Transport zone '$NSX_OVERLAY_TZ' not found"
     exit 1
   fi
 
-  nsx_api PATCH "/policy/api/v1/infra/segments/${SEGMENT_NAME}" -d "{
-    \"display_name\": \"${SEGMENT_NAME}\",
-    \"connectivity_path\": \"/infra/tier-1s/${T1_GATEWAY}\",
+  nsx_api PATCH "/policy/api/v1/infra/segments/${NSX_SEGMENT_NAME}" -d "{
+    \"display_name\": \"${NSX_SEGMENT_NAME}\",
+    \"connectivity_path\": \"/infra/tier-1s/${NSX_T1_GATEWAY}\",
     \"transport_zone_path\": \"${TZ_PATH}\",
     \"subnets\": [{
-      \"gateway_address\": \"${SEGMENT_GW}\"
+      \"gateway_address\": \"${NSX_SEGMENT_GW}\"
     }]
   }"
 
   # Verify
   sleep 5
-  VERIFY=$(nsx_api GET "/policy/api/v1/infra/segments/${SEGMENT_NAME}" | jq -r '.id // empty')
+  VERIFY=$(nsx_api GET "/policy/api/v1/infra/segments/${NSX_SEGMENT_NAME}" | jq -r '.id // empty')
   if [[ -n "$VERIFY" ]]; then
-    log_pass "Segment created: $SEGMENT_NAME"
+    log_pass "Segment created: $NSX_SEGMENT_NAME"
   else
     log_error "Failed to create segment"
     exit 1
   fi
 fi
-save_state "NSX_SEGMENT_NAME" "$SEGMENT_NAME"
+save_state "NSX_SEGMENT_NAME" "$NSX_SEGMENT_NAME"
 
 # Wait for the segment to appear in vCenter as a network
 log_info "Waiting for segment to appear as a vCenter network..."
 NETWORK_FOUND=false
 for i in $(seq 1 30); do
-  if govc ls network/ 2>/dev/null | grep -q "$SEGMENT_NAME"; then
+  if govc ls network/ 2>/dev/null | grep -q "$NSX_SEGMENT_NAME"; then
     NETWORK_FOUND=true
     break
   fi
@@ -133,7 +182,7 @@ deploy_vm() {
   # Import OVA
   govc import.ova \
     -name "$vm_name" \
-    -net "$SEGMENT_NAME" \
+    -net "$NSX_SEGMENT_NAME" \
     "$OVA_FILE"
 
   # Resize: 2 CPU, 4GB RAM, 20GB disk
@@ -298,7 +347,7 @@ log_info "VXLAN bridge on L2 VPN Host will be configured after VPC provisioning 
 log_pass "VMware setup complete"
 echo ""
 log_info "Created:"
-log_info "  NSX segment: $SEGMENT_NAME (192.168.10.0/24)"
+log_info "  NSX segment: $NSX_SEGMENT_NAME (192.168.10.0/24)"
 log_info "  L2 VPN Host: $L2VPN_HOST_NAME ($L2VPN_HOST_IP) — MAC: $L2VPN_HOST_MAC"
 log_info "  VM-A: vm-a ($VMWARE_VM_A_IP) — MAC: $VM_A_MAC"
 log_info "  VM-B: vm-b ($VMWARE_VM_B_IP) — MAC: $VM_B_MAC"
