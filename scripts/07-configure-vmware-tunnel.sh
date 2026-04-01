@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Configure GRE tunnel on VMware L2 VPN Host (must run AFTER VPC provisioning)
+# Configure VXLAN bridge on VMware L2 VPN Host (must run AFTER VPC provisioning)
 # Requires: L2VPN_PRIVATE_IP from VPC side in state/resources.env
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,41 +18,59 @@ SSH_OPTS_VM="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o Conn
 L2VPN_HOST_IP="${VMWARE_L2VPN_HOST_IP}"
 SSH_USER="${VMWARE_SSH_USER:-ubuntu}"
 
-log_info "Configuring GRE tunnel on VMware L2 VPN Host ($L2VPN_HOST_IP)"
+log_info "Configuring VXLAN bridge on VMware L2 VPN Host ($L2VPN_HOST_IP)"
 log_info "  Remote endpoint (VPC): $L2VPN_PRIVATE_IP"
 
 ssh $SSH_OPTS_VM -i "$SSH_KEY_PATH" "${SSH_USER}@${L2VPN_HOST_IP}" "sudo bash -s" <<REMOTE
 set -e
 
-# Remove existing tunnel if present
-ip tunnel del tun0 2>/dev/null || true
+# Get the primary interface name
+IFACE=\$(ip -o link show | awk -F': ' '/^[0-9]+: e/{print \$2}' | head -1)
 
-# Create GRE tunnel to VPC L2 VPN VSI
-ip tunnel add tun0 mode gre \
+# Clean up existing bridge/vxlan if present
+ip link set br0 down 2>/dev/null || true
+ip link del br0 2>/dev/null || true
+ip link del vxlan0 2>/dev/null || true
+
+# Create VXLAN interface
+ip link add vxlan0 type vxlan \
+  id ${VXLAN_VNI} \
   remote ${L2VPN_PRIVATE_IP} \
   local ${L2VPN_HOST_IP} \
-  ttl 255
+  dstport ${VXLAN_PORT}
 
-ip link set tun0 up
-ip addr add ${TUNNEL_REMOTE_IP}/30 dev tun0
-ip link set tun0 mtu ${TUNNEL_MTU}
+# Create bridge
+ip link add br0 type bridge
 
-# Add static ARP + routes for VPC-side VSIs
-ip neigh replace ${TEST_VSI_1_IP:-192.168.10.10} lladdr 00:00:00:00:00:00 dev tun0 2>/dev/null || true
-ip route replace ${TEST_VSI_1_IP:-192.168.10.10}/32 dev tun0 2>/dev/null || true
+# Join interfaces to bridge
+ip link set vxlan0 master br0
+ip link set \$IFACE master br0
 
-ip neigh replace ${TEST_VSI_2_IP:-192.168.10.20} lladdr 00:00:00:00:00:00 dev tun0 2>/dev/null || true
-ip route replace ${TEST_VSI_2_IP:-192.168.10.20}/32 dev tun0 2>/dev/null || true
+# Enable ARP suppression on VXLAN interface
+bridge link set dev vxlan0 neigh_suppress on
 
-echo "Tunnel configured successfully"
+# Set MTU
+ip link set vxlan0 mtu ${VXLAN_MTU}
+
+# Bring everything up
+ip link set vxlan0 up
+ip link set br0 up
+
+# Move IP address from eth interface to bridge
+ip addr flush dev \$IFACE
+ip addr add ${L2VPN_HOST_IP}/24 dev br0
+ip route add default via 192.168.10.1 dev br0 2>/dev/null || true
+
+echo "VXLAN bridge configured successfully"
 REMOTE
 
-# Verify tunnel
-log_info "Verifying tunnel from VMware side..."
-TUNNEL_CHECK=$(ssh $SSH_OPTS_VM -i "$SSH_KEY_PATH" "${SSH_USER}@${L2VPN_HOST_IP}" "ip tunnel show tun0 && ip addr show tun0 | grep inet")
-echo "$TUNNEL_CHECK"
+# Verify bridge
+log_info "Verifying VXLAN bridge on VMware side..."
+BRIDGE_CHECK=$(ssh $SSH_OPTS_VM -i "$SSH_KEY_PATH" "${SSH_USER}@${L2VPN_HOST_IP}" "bridge link show && ip link show vxlan0 | grep -E 'state|vxlan'")
+echo "$BRIDGE_CHECK"
 
-log_pass "VMware-side GRE tunnel configured"
-log_info "  Tunnel: ${L2VPN_HOST_IP} → ${L2VPN_PRIVATE_IP}"
-log_info "  Tunnel IP: ${TUNNEL_REMOTE_IP}/30"
-log_info "  MTU: ${TUNNEL_MTU}"
+log_pass "VMware-side VXLAN bridge configured"
+log_info "  VXLAN: ${L2VPN_HOST_IP} → ${L2VPN_PRIVATE_IP} (VNI ${VXLAN_VNI})"
+log_info "  Bridge: br0 (eth + vxlan0)"
+log_info "  ARP suppression: enabled"
+log_info "  MTU: ${VXLAN_MTU}"
