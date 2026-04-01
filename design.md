@@ -1,5 +1,5 @@
 # Simulated L2 Extension over L3 — Test Guide
-## VMware to IBM Cloud VPC using /32 Host Routes and Proxy ARP
+## VMware to IBM Cloud VPC using VXLAN Bridge with ARP Suppression
 
 ---
 
@@ -7,13 +7,14 @@
 
 This guide covers how to simulate an HCX-style L2 extension between VMware on-premises and IBM Cloud VPC without native L2 bridging. The approach uses:
 
-- A **Linux VSI in VPC** acting as an ARP proxy and MAC-aware tunnel forwarder (L2 VPN VSI)
-- A **Linux VM on VMware** acting as the on-premises counterpart (L2 VPN Host)
-- A **GRE or VXLAN tunnel** between the two endpoints
+- A **Linux VSI in VPC** acting as a VXLAN bridge endpoint (L2 VPN VSI)
+- A **Linux VM on VMware** acting as the on-premises VXLAN bridge endpoint (L2 VPN Host)
+- A **VXLAN tunnel** (VNI 100, UDP 4789) between the two endpoints
+- **Linux bridges** (br0) on both sides bridging vxlan0 with local NIC
+- **ARP suppression** (neigh_suppress) to prevent broadcast flooding at scale
 - **VPC custom routes** (egress CRs) to steer traffic through the L2 VPN VSI
-- **Proxy ARP** so VPC VSIs and VMware VMs believe they are on the same L2 segment
 
-BUM (broadcast, unknown unicast, multicast) traffic does not flow across sites. All inter-site forwarding is unicast IP, making this an L3 simulation of L2 behaviour — the same model HCX Mobility Optimised Networking (MON) uses internally.
+ARP suppression (neigh_suppress) prevents broadcast flooding at scale. Initial unknown traffic floods once for MAC learning, then subsequent ARP is answered locally from the bridge's neighbor cache.
 
 ---
 
@@ -26,23 +27,16 @@ Subnet A  192.168.10.0/24                    VLAN  192.168.10.0/24
   VSI 1   192.168.10.10                        VM-A  192.168.10.50
   VSI 2   192.168.10.20                        VM-B  192.168.10.60
   Egress CR 0.0.0.0/0 → L2 VPN VSI
-                                              L2 VPN Host (Linux VM)
-Subnet B  10.20.0.0/24 (transit)               192.168.10.0/24 proxy
-  L2 VPN VSI  ──────── GRE tunnel ──────────   bridges into VMware portgroup
-  (proxy ARP + tunnel forwarder)               frr BGP peer
-  frr BGP peer
+                                             L2 VPN Host (Ubuntu cloud-init VM)
+Subnet B  10.20.0.0/24 (transit)               192.168.10.0/24 portgroup
+  L2 VPN VSI                                   eth ─┐
+  eth (10.20.0.x) ─┐                                br0 (neigh_suppress)
+                   br0 (neigh_suppress)        vxlan0 ─┘
+  vxlan0 ──────────┘
+       └────── VXLAN VNI 100 (UDP 4789) ──────┘
+                over TGW (private IPs)
 ```
 
-### MAC/ARP Decision Table on L2 VPN VSI
-
-| IP | MAC | Location | Action |
-|---|---|---|---|
-| 192.168.10.10 | aa:bb:cc:dd:ee:01 | VPC Subnet A | Forward direct |
-| 192.168.10.20 | aa:bb:cc:dd:ee:02 | VPC Subnet A | Forward direct |
-| 192.168.10.50 | ff:ee:dd:cc:bb:01 | On-premises | Encap → tunnel |
-| 192.168.10.60 | ff:ee:dd:cc:bb:02 | On-premises | Encap → tunnel |
-
----
 
 ## VPC Prerequisites — IBM Cloud CLI
 
