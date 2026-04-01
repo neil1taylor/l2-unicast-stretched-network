@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Automation for simulating HCX-style L2 network extension over L3 between VMware on-premises and IBM Cloud VPC. Uses VXLAN tunnels with Linux bridge and ARP suppression (neigh_suppress) to allow VMs to retain their IP addresses during migration — MAC learning handles forwarding automatically.
 
-Connectivity between VMware and VPC is via an existing **Transit Gateway** (private IPs, no public internet). Management access to VSIs is via **VPN**.
+Connectivity between VMware and VPC is via an existing **Transit Gateway** (`tgw-de`, private IPs, no public internet). The VPC TGW connection uses a **deny-by-default prefix filter** with an explicit permit for 10.20.0.0/24 only — this prevents the overlapping 192.168.10.0/24 from conflicting with the VMware-side route. Management access to VSIs is via **VPN**.
 
 ## Architecture
 

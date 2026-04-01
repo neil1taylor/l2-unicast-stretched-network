@@ -44,6 +44,20 @@ Without suppression, every ARP broadcast floods across the tunnel. With hundreds
 
 No route changes, no BGP, no manual configuration. The bridge just follows the MAC.
 
+### Transit Gateway Prefix Filters
+
+Both the VPC (Subnet A: 192.168.10.0/24) and VMware (VLAN: 192.168.10.0/24) advertise the same prefix. Without filtering, the TGW would see a routing conflict. To resolve this:
+
+| TGW Connection | Default Filter | Explicit Permits |
+|---|---|---|
+| `l2ext-vpc` (VPC) | **deny** | 10.20.0.0/24 only (transit subnet for VXLAN underlay) |
+| VMware/classic + GRE edges | permit | all (includes 192.168.10.0/24) |
+
+The VPC connection denies all prefixes by default, then permits only Subnet B (10.20.0.0/24). This means:
+- The TGW sees 192.168.10.0/24 **only from VMware** — no conflict
+- The TGW sees 10.20.0.0/24 from VPC — the VXLAN tunnel underlay routes correctly
+- All L2 forwarding between the overlapping subnets is handled by the VXLAN bridge, not TGW routing
+
 ---
 
 ## Architecture
