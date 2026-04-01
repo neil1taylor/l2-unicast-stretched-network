@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Configure the L2 VPN VSI: GRE tunnel, proxy ARP, static routes, FRR BGP
+# Configure the L2 VPN VSI: VXLAN tunnel + Linux bridge with ARP suppression
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../lib/common.sh"
@@ -11,98 +11,92 @@ if [[ -z "${VMWARE_L2VPN_HOST_IP:-}" ]]; then
   log_error "VMWARE_L2VPN_HOST_IP not set in config/vpc.conf"
   exit 1
 fi
-if [[ -z "${VMWARE_VM_A_MAC:-}" || -z "${VMWARE_VM_B_MAC:-}" ]]; then
-  log_error "VMWARE_VM_A_MAC and VMWARE_VM_B_MAC must be set in config/vpc.conf"
-  exit 1
-fi
 
 # Wait for SSH access to L2 VPN VSI
 wait_for_ssh "$L2VPN_PRIVATE_IP"
 
-# Install required packages
+# Install required packages (no FRR needed)
 log_info "Installing packages on L2 VPN VSI"
-run_on_vsi "$L2VPN_PRIVATE_IP" "DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq net-tools tcpdump arping frr"
+run_on_vsi "$L2VPN_PRIVATE_IP" "DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq net-tools tcpdump arping bridge-utils"
 
 # Get the VSI's primary interface name and private IP
 VSI_IFACE=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ip -o link show | awk -F': ' '/^[0-9]+: e/{print \$2}' | head -1")
 VSI_LOCAL_IP=$(run_on_vsi "$L2VPN_PRIVATE_IP" "hostname -I | awk '{print \$1}'")
 log_info "VSI interface: $VSI_IFACE, local IP: $VSI_LOCAL_IP"
 
-# Create GRE tunnel
-log_info "Creating GRE tunnel to ${VMWARE_L2VPN_HOST_IP}"
+# Enable IP forwarding
+log_info "Enabling IP forwarding"
 run_on_vsi "$L2VPN_PRIVATE_IP" "
-  # Remove existing tunnel if present
-  ip tunnel del tun0 2>/dev/null || true
-
-  # Create GRE tunnel
-  ip tunnel add tun0 mode gre \
-    remote ${VMWARE_L2VPN_HOST_IP} \
-    local ${VSI_LOCAL_IP} \
-    ttl 255
-
-  ip link set tun0 up
-  ip addr add ${TUNNEL_LOCAL_IP}/30 dev tun0
-  ip link set tun0 mtu ${TUNNEL_MTU}
-"
-
-# Enable proxy ARP and IP forwarding
-log_info "Enabling proxy ARP and IP forwarding"
-run_on_vsi "$L2VPN_PRIVATE_IP" "
-  sysctl -w net.ipv4.conf.${VSI_IFACE}.proxy_arp=1
-  sysctl -w net.ipv4.conf.all.proxy_arp=1
   sysctl -w net.ipv4.ip_forward=1
 
   # Persist across reboots
   cat > /etc/sysctl.d/99-l2ext.conf <<SYSCTL
-net.ipv4.conf.${VSI_IFACE}.proxy_arp=1
-net.ipv4.conf.all.proxy_arp=1
 net.ipv4.ip_forward=1
 SYSCTL
 "
 
-# Static ARP entries and /32 routes for on-prem VMs
-log_info "Adding static ARP entries for on-prem VMs"
+# Create VXLAN interface and Linux bridge
+log_info "Creating VXLAN tunnel to ${VMWARE_L2VPN_HOST_IP} (VNI: ${VXLAN_VNI})"
 run_on_vsi "$L2VPN_PRIVATE_IP" "
-  ip neigh replace ${VMWARE_VM_A_IP} lladdr ${VMWARE_VM_A_MAC} dev tun0
-  ip route replace ${VMWARE_VM_A_IP}/32 dev tun0
+  # Clean up existing bridge/vxlan if present
+  ip link set br0 down 2>/dev/null || true
+  ip link del br0 2>/dev/null || true
+  ip link del vxlan0 2>/dev/null || true
 
-  ip neigh replace ${VMWARE_VM_B_IP} lladdr ${VMWARE_VM_B_MAC} dev tun0
-  ip route replace ${VMWARE_VM_B_IP}/32 dev tun0
+  # Create VXLAN interface
+  ip link add vxlan0 type vxlan \
+    id ${VXLAN_VNI} \
+    remote ${VMWARE_L2VPN_HOST_IP} \
+    local ${VSI_LOCAL_IP} \
+    dstport ${VXLAN_PORT}
+
+  # Create bridge
+  ip link add br0 type bridge
+
+  # Join interfaces to bridge
+  ip link set vxlan0 master br0
+  ip link set ${VSI_IFACE} master br0
+
+  # Enable ARP suppression on VXLAN interface
+  bridge link set dev vxlan0 neigh_suppress on
+
+  # Set MTU
+  ip link set vxlan0 mtu ${VXLAN_MTU}
+
+  # Bring everything up
+  ip link set vxlan0 up
+  ip link set br0 up
+
+  # Move IP address from eth interface to bridge
+  ip addr flush dev ${VSI_IFACE}
+  ip addr add ${VSI_LOCAL_IP}/24 dev br0
+  ip route add default via \$(echo ${VSI_LOCAL_IP} | sed 's/\.[0-9]*$/.1/') dev br0 2>/dev/null || true
 "
 
-# Configure FRR BGP
-log_info "Configuring FRR BGP"
-scp_to_vsi "$L2VPN_PRIVATE_IP" "${PROJECT_ROOT}/config/frr-vpc.conf" "/tmp/frr.conf"
+# Persist VXLAN+bridge across reboots
+log_info "Persisting VXLAN bridge configuration"
 run_on_vsi "$L2VPN_PRIVATE_IP" "
-  cp /tmp/frr.conf /etc/frr/frr.conf
-  chown frr:frr /etc/frr/frr.conf
-  sed -i 's/bgpd=no/bgpd=yes/' /etc/frr/daemons
-  systemctl restart frr
-  systemctl enable frr
-"
-
-# Persist GRE tunnel across reboots
-log_info "Persisting GRE tunnel configuration"
-run_on_vsi "$L2VPN_PRIVATE_IP" "
-  cat > /etc/network/if-up.d/gre-tunnel <<'SCRIPT'
+  cat > /etc/network/if-up.d/vxlan-bridge <<'SCRIPT'
 #!/bin/bash
 if [ \"\$IFACE\" = \"${VSI_IFACE}\" ]; then
-  ip tunnel add tun0 mode gre remote ${VMWARE_L2VPN_HOST_IP} local ${VSI_LOCAL_IP} ttl 255 2>/dev/null || true
-  ip link set tun0 up 2>/dev/null || true
-  ip addr add ${TUNNEL_LOCAL_IP}/30 dev tun0 2>/dev/null || true
-  ip link set tun0 mtu ${TUNNEL_MTU} 2>/dev/null || true
-  ip neigh replace ${VMWARE_VM_A_IP} lladdr ${VMWARE_VM_A_MAC} dev tun0 2>/dev/null || true
-  ip route replace ${VMWARE_VM_A_IP}/32 dev tun0 2>/dev/null || true
-  ip neigh replace ${VMWARE_VM_B_IP} lladdr ${VMWARE_VM_B_MAC} dev tun0 2>/dev/null || true
-  ip route replace ${VMWARE_VM_B_IP}/32 dev tun0 2>/dev/null || true
+  # Only configure if bridge doesn't already exist
+  if ! ip link show br0 &>/dev/null; then
+    ip link add vxlan0 type vxlan id ${VXLAN_VNI} remote ${VMWARE_L2VPN_HOST_IP} local ${VSI_LOCAL_IP} dstport ${VXLAN_PORT} 2>/dev/null || true
+    ip link add br0 type bridge 2>/dev/null || true
+    ip link set vxlan0 master br0 2>/dev/null || true
+    ip link set ${VSI_IFACE} master br0 2>/dev/null || true
+    bridge link set dev vxlan0 neigh_suppress on 2>/dev/null || true
+    ip link set vxlan0 mtu ${VXLAN_MTU} 2>/dev/null || true
+    ip link set vxlan0 up 2>/dev/null || true
+    ip link set br0 up 2>/dev/null || true
+  fi
 fi
 SCRIPT
-  chmod +x /etc/network/if-up.d/gre-tunnel
+  chmod +x /etc/network/if-up.d/vxlan-bridge
 "
 
 log_info "L2 VPN VSI configuration complete"
-log_info "  GRE tunnel: ${VSI_LOCAL_IP} → ${VMWARE_L2VPN_HOST_IP}"
-log_info "  Tunnel IPs: ${TUNNEL_LOCAL_IP}/30"
-log_info "  MTU: ${TUNNEL_MTU}"
-log_info "  Proxy ARP: enabled"
-log_info "  BGP: AS ${BGP_LOCAL_AS}, peer ${TUNNEL_REMOTE_IP} (AS ${BGP_REMOTE_AS})"
+log_info "  VXLAN: ${VSI_LOCAL_IP} → ${VMWARE_L2VPN_HOST_IP} (VNI ${VXLAN_VNI})"
+log_info "  Bridge: br0 (${VSI_IFACE} + vxlan0)"
+log_info "  ARP suppression: enabled"
+log_info "  MTU: ${VXLAN_MTU}"
