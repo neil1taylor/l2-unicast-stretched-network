@@ -64,6 +64,26 @@ ip route add default via 192.168.10.1 dev br0 2>/dev/null || true
 echo "VXLAN bridge configured successfully"
 REMOTE
 
+# Persist VXLAN+bridge across reboots on VMware side
+log_info "Persisting VXLAN bridge configuration on VMware host"
+ssh $SSH_OPTS_VM -i "$SSH_KEY_PATH" "${SSH_USER}@${L2VPN_HOST_IP}" "sudo bash -s" <<PERSIST
+cat > /etc/network/if-up.d/vxlan-bridge <<'SCRIPT'
+#!/bin/bash
+IFACE=\$(ip -o link show | awk -F': ' '/^[0-9]+: e/{print \$2}' | head -1)
+if [ "\$IFACE" = "\$IFACE" ] && ! ip link show br0 &>/dev/null; then
+  ip link add vxlan0 type vxlan id ${VXLAN_VNI} remote ${L2VPN_PRIVATE_IP} local ${L2VPN_HOST_IP} dstport ${VXLAN_PORT} 2>/dev/null || true
+  ip link add br0 type bridge 2>/dev/null || true
+  ip link set vxlan0 master br0 2>/dev/null || true
+  ip link set \$IFACE master br0 2>/dev/null || true
+  bridge link set dev vxlan0 neigh_suppress on 2>/dev/null || true
+  ip link set vxlan0 mtu ${VXLAN_MTU} 2>/dev/null || true
+  ip link set vxlan0 up 2>/dev/null || true
+  ip link set br0 up 2>/dev/null || true
+fi
+SCRIPT
+chmod +x /etc/network/if-up.d/vxlan-bridge
+PERSIST
+
 # Verify bridge
 log_info "Verifying VXLAN bridge on VMware side..."
 BRIDGE_CHECK=$(ssh $SSH_OPTS_VM -i "$SSH_KEY_PATH" "${SSH_USER}@${L2VPN_HOST_IP}" "bridge link show && ip link show vxlan0 | grep -E 'state|vxlan'")

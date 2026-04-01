@@ -279,7 +279,7 @@ log_info "Installing bridge-utils on L2 VPN Host"
 ssh $SSH_OPTS_VM -i "$SSH_KEY" ubuntu@"$L2VPN_HOST_IP" "sudo bash -s" <<'REMOTE_SCRIPT'
 set -e
 
-# Install packages (no FRR needed)
+# Install packages
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq net-tools tcpdump arping bridge-utils
@@ -293,8 +293,6 @@ REMOTE_SCRIPT
 
 log_pass "L2 VPN Host base packages installed"
 
-# Note: GRE tunnel on VMware side can only be created after VPC side is up
-# (needs the L2 VPN VSI private IP as the remote endpoint)
 log_info "VXLAN bridge on L2 VPN Host will be configured after VPC provisioning (needs VPC-side IP)"
 
 log_pass "VMware setup complete"

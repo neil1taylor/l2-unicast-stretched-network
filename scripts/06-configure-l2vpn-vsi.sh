@@ -15,7 +15,7 @@ fi
 # Wait for SSH access to L2 VPN VSI
 wait_for_ssh "$L2VPN_PRIVATE_IP"
 
-# Install required packages (no FRR needed)
+# Install required packages
 log_info "Installing packages on L2 VPN VSI"
 run_on_vsi "$L2VPN_PRIVATE_IP" "DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq net-tools tcpdump arping bridge-utils"
 

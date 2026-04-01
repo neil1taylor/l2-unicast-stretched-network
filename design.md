@@ -110,10 +110,10 @@ ibmcloud is instance-network-interface-floating-ips <instance-id> <nic-id>
 # Get security group ID attached to L2 VPN VSI
 ibmcloud is instance-network-interface <instance-id> <nic-id>
 
-# Allow GRE (protocol 47) inbound from VMware public IP
+# Allow VXLAN (UDP 4789) inbound from VMware L2 VPN Host
 ibmcloud is security-group-rule-add <sg-id> inbound \
-  --protocol 47 \
-  --remote <vmware-public-ip>/32
+  --protocol udp --port-min 4789 --port-max 4789 \
+  --remote <vmware-l2vpn-host-ip>/32
 
 # Allow ICMP inbound (for testing)
 ibmcloud is security-group-rule-add <sg-id> inbound \
@@ -177,98 +177,74 @@ ibmcloud is vpc-routing-table-routes <vpc-id> <routing-table-id>
 
 ```bash
 # Install tools
-apt-get update && apt-get install -y net-tools tcpdump arping frr
+apt-get update && apt-get install -y net-tools tcpdump arping bridge-utils
 
-# Create GRE tunnel to VMware L2 VPN Host
-ip tunnel add tun0 mode gre \
-  remote <vmware-vm-public-ip> \
+# Create VXLAN interface
+ip link add vxlan0 type vxlan id 100 \
+  remote <vmware-l2vpn-host-ip> \
   local <vpc-vsi-private-ip> \
-  ttl 255
+  dstport 4789
 
-ip link set tun0 up
-ip addr add 169.254.100.1/30 dev tun0
-
-# Persist across reboots (add to /etc/network/interfaces or netplan)
+# Create bridge and join interfaces
+ip link add br0 type bridge
+ip link set vxlan0 master br0
+ip link set eth0 master br0
+bridge link set dev vxlan0 neigh_suppress on
+ip link set vxlan0 mtu 1450
+ip link set vxlan0 up
+ip link set br0 up
 ```
 
 ### VMware Side (L2 VPN Host)
 
 ```bash
-# Create GRE tunnel to VPC L2 VPN VSI floating IP
-ip tunnel add tun0 mode gre \
-  remote <vpc-vsi-floating-ip> \
-  local <vmware-vm-ip> \
-  ttl 255
+# Create VXLAN interface
+ip link add vxlan0 type vxlan id 100 \
+  remote <vpc-vsi-private-ip> \
+  local <vmware-l2vpn-host-ip> \
+  dstport 4789
 
-ip link set tun0 up
-ip addr add 169.254.100.2/30 dev tun0
+# Create bridge and join interfaces
+ip link add br0 type bridge
+ip link set vxlan0 master br0
+ip link set eth0 master br0
+bridge link set dev vxlan0 neigh_suppress on
+ip link set vxlan0 mtu 1450
+ip link set vxlan0 up
+ip link set br0 up
 ```
 
 ### Test Tunnel
 
 ```bash
 # From VMware side
-ping -c 4 169.254.100.1
+ping -c 4 <vpc-vsi-bridge-ip>
 
 # From VPC side
-ping -c 4 169.254.100.2
+ping -c 4 <vmware-l2vpn-host-ip>
 
-# Capture tunnel traffic
-tcpdump -i tun0 -n
+# Capture VXLAN traffic
+tcpdump -i vxlan0 -n
 ```
 
 ---
 
-## Stage 2 — Static Proxy ARP (No Control Plane)
-
-### VPC Side (L2 VPN VSI)
+## Stage 2 — Bridge FDB Verification
 
 ```bash
-# Enable proxy ARP on the VPC NI
-echo 1 > /proc/sys/net/ipv4/conf/eth0/proxy_arp
-echo 1 > /proc/sys/net/ipv4/conf/all/proxy_arp
+# Verify bridge is up and forwarding
+bridge link show
+ip link show br0
+ip link show vxlan0
 
-# Enable IP forwarding
-echo 1 > /proc/sys/net/ipv4/ip_forward
+# Check FDB entries
+bridge fdb show dev vxlan0
 
-# Static ARP + route for each on-prem VM
-ip neigh add 192.168.10.50 lladdr <vmware-vm-a-mac> dev tun0
-ip route add 192.168.10.50/32 dev tun0
+# Trigger MAC learning
+ping -c 4 <remote-vm-ip>
 
-ip neigh add 192.168.10.60 lladdr <vmware-vm-b-mac> dev tun0
-ip route add 192.168.10.60/32 dev tun0
-```
-
-### VMware Side (L2 VPN Host)
-
-```bash
-echo 1 > /proc/sys/net/ipv4/conf/eth0/proxy_arp
-echo 1 > /proc/sys/net/ipv4/conf/all/proxy_arp
-echo 1 > /proc/sys/net/ipv4/ip_forward
-
-# Static ARP + route for each VPC VSI
-ip neigh add 192.168.10.10 lladdr <vpc-vsi-1-mac> dev tun0
-ip route add 192.168.10.10/32 dev tun0
-
-ip neigh add 192.168.10.20 lladdr <vpc-vsi-2-mac> dev tun0
-ip route add 192.168.10.20/32 dev tun0
-```
-
-### VPC Test VSI — Add IP
-
-```bash
-# On VSI 1 in Subnet A
-ip addr add 192.168.10.10/24 dev eth0
-
-# Verify default route points to L2 VPN VSI (from egress CR)
-ip route show
-```
-
-### VMware Test VM — Add IP and Default Route
-
-```bash
-ip addr add 192.168.10.50/24 dev ens192
-ip route add default via <l2vpn-host-ip>
+# Verify FDB learned entries
+bridge fdb show dev vxlan0 | grep -v permanent
 ```
 
 ---

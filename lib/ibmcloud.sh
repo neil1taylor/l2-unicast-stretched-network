@@ -176,7 +176,7 @@ ic_ensure_sg_rule() {
   ibmcloud is security-group-rule-add "$sg_id" "$direction" "$protocol" --remote "$remote" --output json >/dev/null
 }
 
-# Add security group rule by protocol number (for GRE = 47)
+# Add security group rule by protocol number
 ic_ensure_sg_rule_proto() {
   local sg_id="$1" direction="$2" protocol_num="$3" remote="$4"
   local existing
