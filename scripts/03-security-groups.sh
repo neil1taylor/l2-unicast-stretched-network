@@ -18,8 +18,11 @@ if [[ -z "${VMWARE_L2VPN_HOST_IP:-}" ]]; then
   exit 1
 fi
 
-# Allow ALL protocols from VMware side (GRE=proto 47 not supported as named protocol in SG rules)
+# Allow all protocols from VMware side (includes VXLAN UDP 4789)
 ic_ensure_sg_rule "$SG_ID" inbound icmp_tcp_udp "${VMWARE_L2VPN_HOST_IP}/32"
+
+# Allow VXLAN (UDP 4789) from VMware L2 VPN Host
+ic_ensure_sg_rule "$SG_ID" inbound udp "${VMWARE_L2VPN_HOST_IP}/32"
 
 # Allow all from 192.168.10.0/24 (the overlapping subnet — traffic from on-prem via tunnel)
 ic_ensure_sg_rule "$SG_ID" inbound icmp_tcp_udp "192.168.10.0/24"
