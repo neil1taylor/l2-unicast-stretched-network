@@ -33,11 +33,11 @@ run_stage() {
 }
 
 # Run stages 1-5 automatically
-run_stage 1 "Tunnel Connectivity"     "${SCRIPT_DIR}/stage1-tunnel.sh"
-run_stage 2 "Proxy ARP Configuration" "${SCRIPT_DIR}/stage2-proxy-arp.sh"
-run_stage 3 "ARP Proxy Verification"  "${SCRIPT_DIR}/stage3-arp-verify.sh"
-run_stage 4 "End-to-End Ping"         "${SCRIPT_DIR}/stage4-e2e-ping.sh"
-run_stage 5 "BGP Session"             "${SCRIPT_DIR}/stage5-bgp.sh"
+run_stage 1 "VXLAN + Bridge Connectivity" "${SCRIPT_DIR}/stage1-tunnel.sh"
+run_stage 2 "Bridge FDB Verification"     "${SCRIPT_DIR}/stage2-proxy-arp.sh"
+run_stage 3 "ARP Suppression"             "${SCRIPT_DIR}/stage3-arp-verify.sh"
+run_stage 4 "End-to-End Ping"             "${SCRIPT_DIR}/stage4-e2e-ping.sh"
+run_stage 5 "VXLAN/Bridge Health"          "${SCRIPT_DIR}/stage5-bgp.sh"
 
 # Stage 6 is optional — run if --with-migration flag is passed
 if [[ "${1:-}" == "--with-migration" ]]; then
@@ -58,11 +58,11 @@ echo "  TEST RESULTS SUMMARY"
 echo "════════════════════════════════════════════════════════"
 
 STAGE_NAMES=(
-  [1]="Tunnel Connectivity"
-  [2]="Proxy ARP Configuration"
-  [3]="ARP Proxy Verification"
+  [1]="VXLAN + Bridge Connectivity"
+  [2]="Bridge FDB Verification"
+  [3]="ARP Suppression"
   [4]="End-to-End Ping"
-  [5]="BGP Session"
+  [5]="VXLAN/Bridge Health"
   [6]="VM Migration Simulation"
 )
 
