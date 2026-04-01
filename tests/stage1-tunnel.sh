@@ -38,7 +38,7 @@ else
 fi
 
 # Verify vxlan0 is part of br0
-VXLAN_MASTER=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ip link show vxlan0 | grep -oP 'master \K\S+'")
+VXLAN_MASTER=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ip link show vxlan0 | grep -oE 'master [^ ]+' | awk '{print \$2}'")
 if [[ "$VXLAN_MASTER" == "br0" ]]; then
   log_pass "vxlan0 is attached to br0"
 else

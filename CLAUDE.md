@@ -13,7 +13,8 @@ Connectivity between VMware and VPC is via an existing **Transit Gateway** (`tgw
 - VPC Subnet A: 192.168.10.0/24 (workload VSIs) — egress CR routes all traffic via L2 VPN VSI
 - VPC Subnet B: 10.20.0.0/24 (transit, hosts L2 VPN VSI)
 - VMware VLAN: 192.168.10.0/24 (overlapping with Subnet A by design)
-- VXLAN tunnel: VNI 100, UDP 4789 between L2 VPN VSI (Subnet B) and VMware L2 VPN Host (192.168.10.5), private IPs over TGW
+- VXLAN tunnel: VNI 100, UDP 4789 between L2 VPN VSI (Subnet B, 10.20.0.x) and VMware L2 VPN Host (management NIC, 192.168.2.12), private IPs over TGW
+- VMware L2 VPN Host has two NICs: management (192.168.2.x, VXLAN underlay) and workload (192.168.10.0/24 segment, bridged with vxlan0)
 - Linux bridge (br0) on both sides bridges vxlan0 with local NIC
 - ARP suppression (neigh_suppress) prevents broadcast flooding across tunnel at scale
 - MAC learning is automatic — no static ARP entries or BGP needed

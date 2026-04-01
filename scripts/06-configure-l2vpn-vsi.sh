@@ -36,42 +36,80 @@ SYSCTL
 "
 
 # Create VXLAN interface and Linux bridge
-log_info "Creating VXLAN tunnel to ${VMWARE_L2VPN_HOST_IP} (VNI: ${VXLAN_VNI})"
+# NOTE: Adding ens3 to a bridge disrupts SSH. We write a script and run it
+# via nohup so it executes atomically without depending on the SSH session.
+log_info "Creating VXLAN bridge setup script on L2 VPN VSI"
+
+VSI_GW=$(echo "${VSI_LOCAL_IP}" | sed 's/\.[0-9]*$/.1/')
+
 run_on_vsi "$L2VPN_PRIVATE_IP" "
-  # Clean up existing bridge/vxlan if present
-  ip link set br0 down 2>/dev/null || true
-  ip link del br0 2>/dev/null || true
-  ip link del vxlan0 2>/dev/null || true
+  cat > /usr/local/bin/setup-vxlan-bridge.sh <<'BRIDGESCRIPT'
+#!/bin/bash
+set -e
+IFACE=${VSI_IFACE}
+LOCAL_IP=${VSI_LOCAL_IP}
+REMOTE_IP=${VMWARE_L2VPN_HOST_IP}
+GW=${VSI_GW}
+VNI=${VXLAN_VNI}
+PORT=${VXLAN_PORT}
+MTU=${VXLAN_MTU}
 
-  # Create VXLAN interface
-  ip link add vxlan0 type vxlan \
-    id ${VXLAN_VNI} \
-    remote ${VMWARE_L2VPN_HOST_IP} \
-    local ${VSI_LOCAL_IP} \
-    dstport ${VXLAN_PORT}
+# Get the VNI MAC from ens3 — br0 MUST use this MAC or VPC fabric drops traffic
+VNI_MAC=\$(cat /sys/class/net/\$IFACE/address)
 
-  # Create bridge
-  ip link add br0 type bridge
+# Clean up existing bridge/vxlan if present
+ip link set br0 down 2>/dev/null || true
+ip link del br0 2>/dev/null || true
+ip link del vxlan0 2>/dev/null || true
 
-  # Join interfaces to bridge
-  ip link set vxlan0 master br0
-  ip link set ${VSI_IFACE} master br0
+# Create VXLAN interface
+ip link add vxlan0 type vxlan id \$VNI remote \$REMOTE_IP local \$LOCAL_IP dstport \$PORT
 
-  # Enable ARP suppression on VXLAN interface
-  bridge link set dev vxlan0 neigh_suppress on
+# Create bridge with the SAME MAC as ens3 (VPC VNI MAC)
+ip link add br0 type bridge
+ip link set br0 address \$VNI_MAC
+ip link set vxlan0 master br0
+ip link set \$IFACE master br0
 
-  # Set MTU
-  ip link set vxlan0 mtu ${VXLAN_MTU}
+# Enable ARP suppression on VXLAN interface
+bridge link set dev vxlan0 neigh_suppress on
 
-  # Bring everything up
-  ip link set vxlan0 up
-  ip link set br0 up
+# Set MTU
+ip link set vxlan0 mtu \$MTU
 
-  # Move IP address from eth interface to bridge
-  ip addr flush dev ${VSI_IFACE}
-  ip addr add ${VSI_LOCAL_IP}/24 dev br0
-  ip route add default via \$(echo ${VSI_LOCAL_IP} | sed 's/\.[0-9]*$/.1/') dev br0 2>/dev/null || true
+# Bring everything up
+ip link set vxlan0 up
+ip link set br0 up
+
+# Atomically move IP: flush + add + route in rapid succession
+ip addr flush dev \$IFACE
+ip addr add \$LOCAL_IP/24 dev br0
+ip route add default via \$GW dev br0 2>/dev/null || true
+
+echo 'Bridge setup complete' > /tmp/vxlan-bridge-done
+BRIDGESCRIPT
+  chmod +x /usr/local/bin/setup-vxlan-bridge.sh
 "
+
+log_info "Running bridge setup via nohup (SSH will briefly disconnect)"
+# Run the bridge script in background — SSH will drop but the script completes
+ssh $SSH_OPTS -i "$SSH_KEY_PATH" ubuntu@"$L2VPN_PRIVATE_IP" \
+  "sudo nohup /usr/local/bin/setup-vxlan-bridge.sh > /tmp/vxlan-bridge.log 2>&1 &" 2>/dev/null || true
+
+# Wait for bridge to complete and SSH to come back
+log_info "Waiting for bridge setup to complete and SSH to recover..."
+sleep 15
+wait_for_ssh "$L2VPN_PRIVATE_IP"
+
+# Verify bridge is up
+BRIDGE_OK=$(run_on_vsi "$L2VPN_PRIVATE_IP" "cat /tmp/vxlan-bridge-done 2>/dev/null || echo 'not done'")
+if [[ "$BRIDGE_OK" == "Bridge setup complete" ]]; then
+  log_pass "VXLAN bridge configured successfully"
+else
+  log_error "Bridge setup may have failed. Check /tmp/vxlan-bridge.log on the VSI"
+  run_on_vsi "$L2VPN_PRIVATE_IP" "cat /tmp/vxlan-bridge.log"
+  exit 1
+fi
 
 # Persist VXLAN+bridge across reboots
 log_info "Persisting VXLAN bridge configuration"

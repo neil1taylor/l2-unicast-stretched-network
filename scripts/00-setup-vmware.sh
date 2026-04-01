@@ -91,62 +91,73 @@ else
 fi
 
 # ═══════════════════════════════════════════════════
-# Step 1c: Create NSX-T overlay segment on the T1
+# Step 1c: Create NSX-T overlay segments on the T1
 # ═══════════════════════════════════════════════════
-log_info "Checking for existing segment '$NSX_SEGMENT_NAME'"
-EXISTING=$(nsx_api GET "/policy/api/v1/infra/segments/${NSX_SEGMENT_NAME}" 2>/dev/null | jq -r '.id // empty')
 
-if [[ -n "$EXISTING" ]]; then
-  log_info "Segment '$NSX_SEGMENT_NAME' already exists"
-else
-  log_info "Creating NSX-T overlay segment: $NSX_SEGMENT_NAME ($NSX_SEGMENT_GW)"
+# Get overlay transport zone path (shared by both segments)
+TZ_PATH=$(nsx_api GET "/policy/api/v1/infra/sites/default/enforcement-points/default/transport-zones" | \
+  jq -r ".results[] | select(.display_name==\"$NSX_OVERLAY_TZ\") | .path")
 
-  # Get overlay transport zone path
-  TZ_PATH=$(nsx_api GET "/policy/api/v1/infra/sites/default/enforcement-points/default/transport-zones" | \
-    jq -r ".results[] | select(.display_name==\"$NSX_OVERLAY_TZ\") | .path")
+if [[ -z "$TZ_PATH" ]]; then
+  log_error "Transport zone '$NSX_OVERLAY_TZ' not found"
+  exit 1
+fi
 
-  if [[ -z "$TZ_PATH" ]]; then
-    log_error "Transport zone '$NSX_OVERLAY_TZ' not found"
-    exit 1
-  fi
-
-  nsx_api PATCH "/policy/api/v1/infra/segments/${NSX_SEGMENT_NAME}" -d "{
-    \"display_name\": \"${NSX_SEGMENT_NAME}\",
-    \"connectivity_path\": \"/infra/tier-1s/${NSX_T1_GATEWAY}\",
-    \"transport_zone_path\": \"${TZ_PATH}\",
-    \"subnets\": [{
-      \"gateway_address\": \"${NSX_SEGMENT_GW}\"
-    }]
-  }"
-
-  # Verify
-  sleep 5
-  VERIFY=$(nsx_api GET "/policy/api/v1/infra/segments/${NSX_SEGMENT_NAME}" | jq -r '.id // empty')
-  if [[ -n "$VERIFY" ]]; then
-    log_pass "Segment created: $NSX_SEGMENT_NAME"
+# Helper: create segment idempotently
+create_segment() {
+  local seg_name="$1" seg_gw="$2"
+  local existing
+  existing=$(nsx_api GET "/policy/api/v1/infra/segments/${seg_name}" 2>/dev/null | jq -r '.id // empty')
+  if [[ -n "$existing" ]]; then
+    log_info "Segment '$seg_name' already exists"
   else
-    log_error "Failed to create segment"
-    exit 1
+    log_info "Creating NSX-T overlay segment: $seg_name ($seg_gw)"
+    nsx_api PATCH "/policy/api/v1/infra/segments/${seg_name}" -d "{
+      \"display_name\": \"${seg_name}\",
+      \"connectivity_path\": \"/infra/tier-1s/${NSX_T1_GATEWAY}\",
+      \"transport_zone_path\": \"${TZ_PATH}\",
+      \"subnets\": [{
+        \"gateway_address\": \"${seg_gw}\"
+      }]
+    }"
+    sleep 5
+    local verify
+    verify=$(nsx_api GET "/policy/api/v1/infra/segments/${seg_name}" | jq -r '.id // empty')
+    if [[ -n "$verify" ]]; then
+      log_pass "Segment created: $seg_name"
+    else
+      log_error "Failed to create segment $seg_name"
+      exit 1
+    fi
   fi
-fi
-save_state "NSX_SEGMENT_NAME" "$NSX_SEGMENT_NAME"
+}
 
-# Wait for the segment to appear in vCenter as a network
-log_info "Waiting for segment to appear as a vCenter network..."
-NETWORK_FOUND=false
-for i in $(seq 1 30); do
-  if govc ls network/ 2>/dev/null | grep -q "$NSX_SEGMENT_NAME"; then
-    NETWORK_FOUND=true
-    break
+# Management segment (non-overlapping — VXLAN underlay, SSH access)
+create_segment "$NSX_SEGMENT_MGMT" "$NSX_SEGMENT_MGMT_GW"
+
+# Workload segment (overlapping 192.168.10.0/24 — bridged with vxlan0)
+create_segment "$NSX_SEGMENT_WORKLOAD" "$NSX_SEGMENT_WORKLOAD_GW"
+
+save_state "NSX_SEGMENT_WORKLOAD" "$NSX_SEGMENT_WORKLOAD"
+save_state "NSX_SEGMENT_MGMT" "$NSX_SEGMENT_MGMT"
+
+# Wait for segments to appear in vCenter as networks
+log_info "Waiting for segments to appear as vCenter networks..."
+for seg in "$NSX_SEGMENT_MGMT" "$NSX_SEGMENT_WORKLOAD"; do
+  NETWORK_FOUND=false
+  for i in $(seq 1 30); do
+    if govc ls network/ 2>/dev/null | grep -q "$seg"; then
+      NETWORK_FOUND=true
+      break
+    fi
+    sleep 5
+  done
+  if [[ "$NETWORK_FOUND" == "true" ]]; then
+    log_pass "Segment '$seg' visible in vCenter"
+  else
+    log_warn "Segment '$seg' not yet visible — may need more time"
   fi
-  sleep 5
 done
-
-if [[ "$NETWORK_FOUND" == "true" ]]; then
-  log_pass "Segment visible in vCenter as network"
-else
-  log_warn "Segment not yet visible in vCenter — may need more time"
-fi
 
 # ═══════════════════════════════════════════════════
 # Step 2: Download Ubuntu cloud OVA
@@ -166,10 +177,9 @@ fi
 # Step 3: Deploy VMs from OVA
 # ═══════════════════════════════════════════════════
 
-deploy_vm() {
-  local vm_name="$1" vm_ip="$2" role="$3"
+deploy_workload_vm() {
+  local vm_name="$1" vm_ip="$2"
 
-  # Check if VM already exists (govc returns empty output for non-existent VMs)
   local vm_check
   vm_check=$(govc vm.info "$vm_name" 2>/dev/null)
   if [[ -n "$vm_check" ]]; then
@@ -177,19 +187,15 @@ deploy_vm() {
     return
   fi
 
-  log_info "Deploying VM: $vm_name (IP: $vm_ip, role: $role)"
+  log_info "Deploying workload VM: $vm_name (IP: $vm_ip)"
 
-  # Import OVA
   govc import.ova \
     -name "$vm_name" \
-    -net "$NSX_SEGMENT_NAME" \
+    -net "$NSX_SEGMENT_WORKLOAD" \
     "$OVA_FILE"
 
-  # Resize: 2 CPU, 4GB RAM, 20GB disk
-  govc vm.change -vm "$vm_name" \
-    -c 2 -m 4096
+  govc vm.change -vm "$vm_name" -c 2 -m 4096
 
-  # Set cloud-init userdata via guestinfo
   local userdata
   userdata=$(cat <<CLOUDINIT
 #cloud-config
@@ -230,7 +236,6 @@ CLOUDINIT
     -e "guestinfo.userdata.encoding=base64" \
     -e "guestinfo.metadata.encoding=base64"
 
-  # Set metadata (instance-id required for cloud-init)
   local metadata
   metadata=$(cat <<META
 instance-id: ${vm_name}
@@ -243,22 +248,104 @@ META
   govc vm.change -vm "$vm_name" \
     -e "guestinfo.metadata=${metadata_b64}"
 
-  # Power on
   govc vm.power -on "$vm_name"
-
   log_pass "VM '$vm_name' deployed and powered on"
 }
 
-# Deploy L2 VPN Host (tunnel endpoint on VMware side)
-L2VPN_HOST_NAME="l2vpn-host"
-L2VPN_HOST_IP="192.168.10.5"
-deploy_vm "$L2VPN_HOST_NAME" "$L2VPN_HOST_IP" "l2vpn-host"
+deploy_l2vpn_host() {
+  local vm_name="$1" mgmt_ip="$2"
 
-# Deploy VM-A (test workload)
-deploy_vm "vm-a" "$VMWARE_VM_A_IP" "workload"
+  local vm_check
+  vm_check=$(govc vm.info "$vm_name" 2>/dev/null)
+  if [[ -n "$vm_check" ]]; then
+    log_info "VM '$vm_name' already exists"
+    return
+  fi
 
-# Deploy VM-B (test workload)
-deploy_vm "vm-b" "$VMWARE_VM_B_IP" "workload"
+  log_info "Deploying L2 VPN Host: $vm_name (mgmt IP: $mgmt_ip)"
+
+  # Import OVA with NIC 1 on management segment
+  govc import.ova \
+    -name "$vm_name" \
+    -net "$NSX_SEGMENT_MGMT" \
+    "$OVA_FILE"
+
+  govc vm.change -vm "$vm_name" -c 2 -m 4096
+
+  # Add NIC 2 on workload segment (will be bridged with vxlan0)
+  govc vm.network.add -vm "$vm_name" \
+    -net "$NSX_SEGMENT_WORKLOAD" \
+    -net.adapter vmxnet3
+
+  # Cloud-init: configure NIC 1 (ens192) for management, leave NIC 2 (ens224) unconfigured
+  # NIC 2 will be bridged by the VXLAN bridge script — no IP needed
+  local userdata
+  userdata=$(cat <<CLOUDINIT
+#cloud-config
+hostname: ${vm_name}
+users:
+  - name: root
+    lock_passwd: false
+    hashed_passwd: '\$6\$rounds=4096\$saltsalt\$hashed'
+    ssh_authorized_keys:
+      - $(cat "${STATE_DIR}/l2ext_key.pub" 2>/dev/null || echo "ssh-ed25519 PLACEHOLDER")
+  - name: ubuntu
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: false
+    ssh_authorized_keys:
+      - $(cat "${STATE_DIR}/l2ext_key.pub" 2>/dev/null || echo "ssh-ed25519 PLACEHOLDER")
+write_files:
+  - path: /etc/netplan/99-static.yaml
+    content: |
+      network:
+        version: 2
+        ethernets:
+          ens192:
+            addresses:
+              - ${mgmt_ip}/24
+            gateway4: 192.168.2.1
+            nameservers:
+              addresses: [8.8.8.8]
+          ens224:
+            dhcp4: false
+            dhcp6: false
+runcmd:
+  - netplan apply
+CLOUDINIT
+)
+
+  local userdata_b64
+  userdata_b64=$(echo "$userdata" | base64)
+
+  govc vm.change -vm "$vm_name" \
+    -e "guestinfo.userdata=${userdata_b64}" \
+    -e "guestinfo.userdata.encoding=base64" \
+    -e "guestinfo.metadata.encoding=base64"
+
+  local metadata
+  metadata=$(cat <<META
+instance-id: ${vm_name}
+local-hostname: ${vm_name}
+META
+)
+  local metadata_b64
+  metadata_b64=$(echo "$metadata" | base64)
+
+  govc vm.change -vm "$vm_name" \
+    -e "guestinfo.metadata=${metadata_b64}"
+
+  govc vm.power -on "$vm_name"
+  log_pass "L2 VPN Host '$vm_name' deployed (mgmt: $NSX_SEGMENT_MGMT, workload: $NSX_SEGMENT_WORKLOAD)"
+}
+
+# Deploy L2 VPN Host (two NICs: management + workload)
+L2VPN_HOST_NAME="${VMWARE_L2VPN_HOST_NAME}"
+L2VPN_HOST_IP="${VMWARE_L2VPN_HOST_IP}"
+deploy_l2vpn_host "$L2VPN_HOST_NAME" "$L2VPN_HOST_IP"
+
+# Deploy workload VMs (single NIC on workload segment)
+deploy_workload_vm "vm-a" "$VMWARE_VM_A_IP"
+deploy_workload_vm "vm-b" "$VMWARE_VM_B_IP"
 
 # ═══════════════════════════════════════════════════
 # Step 4: Wait for VMs to boot and get MACs

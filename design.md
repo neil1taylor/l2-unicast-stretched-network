@@ -10,6 +10,7 @@ This guide covers how to simulate an HCX-style L2 extension between VMware on-pr
 - A **Linux VSI in VPC** acting as a VXLAN bridge endpoint (L2 VPN VSI)
 - A **Linux VM on VMware** acting as the on-premises VXLAN bridge endpoint (L2 VPN Host)
 - A **VXLAN tunnel** (VNI 100, UDP 4789) between the two endpoints
+- **Dual-NIC L2 VPN Host** with management NIC (192.168.2.x, VXLAN underlay) and workload NIC (192.168.10.0/24, bridged with vxlan0)
 - **Linux bridges** (br0) on both sides bridging vxlan0 with local NIC
 - **ARP suppression** (neigh_suppress) to prevent broadcast flooding at scale
 - **VPC custom routes** (egress CRs) to steer traffic through the L2 VPN VSI
@@ -27,7 +28,7 @@ The bridge on each side acts like a switch with two ports — the local NIC (eth
 1. **VPC VSI sends a packet** to a VMware VM (both on 192.168.10.0/24)
 2. The VPC **egress custom route** steers the packet to the L2 VPN VSI
 3. The **bridge (br0)** looks up the destination MAC in its forwarding database (FDB)
-4. MAC is on vxlan0 → bridge **VXLAN-encapsulates** and sends over the tunnel to the VMware side
+4. MAC is on vxlan0 → bridge **VXLAN-encapsulates** (outer src: 10.20.0.x → dst: 192.168.2.12) and sends over TGW to VMware
 5. The VMware-side bridge receives it, sees the MAC is on eth → **forwards locally** to the VM
 
 ### ARP Suppression (the scaling trick)
@@ -58,6 +59,8 @@ The VPC connection denies all prefixes by default, then permits only Subnet B (1
 - The TGW sees 10.20.0.0/24 from VPC — the VXLAN tunnel underlay routes correctly
 - All L2 forwarding between the overlapping subnets is handled by the VXLAN bridge, not TGW routing
 
+The VXLAN underlay uses 192.168.2.12 (management segment) as the VMware endpoint — this avoids the overlapping 192.168.10.0/24 prefix. The management segment (192.168.2.0/24) is advertised by NSX via the TGW and is reachable from VPC Subnet B.
+
 ---
 
 ## Architecture
@@ -65,18 +68,20 @@ The VPC connection denies all prefixes by default, then permits only Subnet B (1
 ```
 VPC (eu-de)                                  VMware On-Premises
 ─────────────────────────────────            ──────────────────────────────
-Subnet A  192.168.10.0/24                    VLAN  192.168.10.0/24
+Subnet A  192.168.10.0/24                    Workload Segment  192.168.10.0/24
   VSI 1   192.168.10.10                        VM-A  192.168.10.50
   VSI 2   192.168.10.20                        VM-B  192.168.10.60
   Egress CR 0.0.0.0/0 → L2 VPN VSI
-                                             L2 VPN Host (Ubuntu cloud-init VM)
-Subnet B  10.20.0.0/24 (transit)               192.168.10.0/24 portgroup
-  L2 VPN VSI                                   eth ─┐
-  eth (10.20.0.x) ─┐                                br0 (neigh_suppress)
-                   br0 (neigh_suppress)        vxlan0 ─┘
+                                             L2 VPN Host (Ubuntu, 2 NICs)
+Subnet B  10.20.0.0/24 (transit)               ens192: 192.168.2.12 (mgmt)
+  L2 VPN VSI                                   ens224: workload segment ─┐
+  eth (10.20.0.x) ─┐                                                    br0
+                   br0 (neigh_suppress)                            vxlan0 ─┘
   vxlan0 ──────────┘
        └────── VXLAN VNI 100 (UDP 4789) ──────┘
-                over TGW (private IPs)
+         10.20.0.x ↔ 192.168.2.12 over TGW
+
+Management segment 192.168.2.0/24 — non-overlapping, routes via TGW
 ```
 
 

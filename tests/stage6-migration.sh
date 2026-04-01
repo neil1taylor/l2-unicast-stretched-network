@@ -42,7 +42,7 @@ log_info "Step 1: Baseline connectivity"
 
 for VM_IP in "$VMWARE_VM_A_IP" "$VMWARE_VM_B_IP"; do
   RESULT=$(run_on_test_vsi "$TEST_VSI_1_IP" "ping -c 4 -W 5 $VM_IP 2>&1" || true)
-  LOSS=$(echo "$RESULT" | grep -oP '[0-9]+(?=% packet loss)')
+  LOSS=$(echo "$RESULT" | grep -oE '[0-9]+% packet loss' | grep -oE '^[0-9]+')
   if [[ "$LOSS" == "0" ]]; then
     log_pass "Baseline: test-vsi-1 → $VM_IP: reachable"
   else
@@ -107,7 +107,7 @@ log_info "Step 4: Post-migration connectivity checks"
 
 # Test 1: VPC test-vsi-1 → migrated IP (should reach VPC VSI now)
 RESULT=$(run_on_test_vsi "$TEST_VSI_1_IP" "ping -c 5 -W 5 ${VMWARE_VM_A_IP} 2>&1" || true)
-LOSS=$(echo "$RESULT" | grep -oP '[0-9]+(?=% packet loss)')
+LOSS=$(echo "$RESULT" | grep -oE '[0-9]+% packet loss' | grep -oE '^[0-9]+')
 if [[ "$LOSS" == "0" ]]; then
   log_pass "Post-migration: test-vsi-1 → ${VMWARE_VM_A_IP}: reachable (0% loss)"
 else
@@ -117,7 +117,7 @@ fi
 
 # Test 2: VMware VM-B → migrated IP (should reach VPC VSI via tunnel)
 RESULT=$(run_on_vmware "ping -c 5 -W 5 ${VMWARE_VM_A_IP} 2>&1" || true)
-LOSS=$(echo "$RESULT" | grep -oP '[0-9]+(?=% packet loss)')
+LOSS=$(echo "$RESULT" | grep -oE '[0-9]+% packet loss' | grep -oE '^[0-9]+')
 if [[ "$LOSS" == "0" ]]; then
   log_pass "Post-migration: VMware → ${VMWARE_VM_A_IP}: reachable via tunnel (0% loss)"
 else
@@ -127,7 +127,7 @@ fi
 
 # Test 3: VMware VM-B still reachable from VPC
 RESULT=$(run_on_test_vsi "$TEST_VSI_1_IP" "ping -c 5 -W 5 ${VMWARE_VM_B_IP} 2>&1" || true)
-LOSS=$(echo "$RESULT" | grep -oP '[0-9]+(?=% packet loss)')
+LOSS=$(echo "$RESULT" | grep -oE '[0-9]+% packet loss' | grep -oE '^[0-9]+')
 if [[ "$LOSS" == "0" ]]; then
   log_pass "Post-migration: test-vsi-1 → ${VMWARE_VM_B_IP}: still reachable (0% loss)"
 else
@@ -157,7 +157,7 @@ else
 
   # Verify restoration
   RESULT=$(run_on_test_vsi "$TEST_VSI_1_IP" "ping -c 4 -W 5 ${VMWARE_VM_A_IP} 2>&1" || true)
-  LOSS=$(echo "$RESULT" | grep -oP '[0-9]+(?=% packet loss)')
+  LOSS=$(echo "$RESULT" | grep -oE '[0-9]+% packet loss' | grep -oE '^[0-9]+')
   if [[ "$LOSS" == "0" ]]; then
     log_pass "Restoration: ${VMWARE_VM_A_IP} reachable again via VMware"
   else
