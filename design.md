@@ -18,6 +18,34 @@ ARP suppression (neigh_suppress) prevents broadcast flooding at scale. Initial u
 
 ---
 
+## How It Works
+
+The bridge on each side acts like a switch with two ports — the local NIC (eth) and the VXLAN tunnel (vxlan0). When a frame arrives on one port, the bridge learns the source MAC and forwards to the correct port based on the destination MAC.
+
+### Normal Traffic
+
+1. **VPC VSI sends a packet** to a VMware VM (both on 192.168.10.0/24)
+2. The VPC **egress custom route** steers the packet to the L2 VPN VSI
+3. The **bridge (br0)** looks up the destination MAC in its forwarding database (FDB)
+4. MAC is on vxlan0 → bridge **VXLAN-encapsulates** and sends over the tunnel to the VMware side
+5. The VMware-side bridge receives it, sees the MAC is on eth → **forwards locally** to the VM
+
+### ARP Suppression (the scaling trick)
+
+Without suppression, every ARP broadcast floods across the tunnel. With hundreds of VMs, that's a lot of noise. With `neigh_suppress on`, the bridge **caches ARP answers** it has seen. Next time someone ARPs for the same IP, the bridge answers locally — the request never crosses the tunnel.
+
+### Migration
+
+1. **Power off** VM-A on VMware
+2. **Provision** a new VPC VSI with the same IP
+3. New VSI sends a **gratuitous ARP** (GARP)
+4. The bridge learns the MAC is now on eth (local), not vxlan0 (tunnel)
+5. Traffic to that IP **stays local in VPC** — no tunnel needed anymore
+
+No route changes, no BGP, no manual configuration. The bridge just follows the MAC.
+
+---
+
 ## Architecture
 
 ```
@@ -442,12 +470,12 @@ esxcli network ip interface list | grep -E "Name|MTU"
 | What to Check | Tool | Where to Run |
 |---|---|---|
 | Tunnel health | `ping <remote-bridge-ip>` | Both gateways |
-| ARP proxy firing | `tcpdump -i eth0 arp` | L2 VPN VSI |
+| ARP suppression | `bridge neigh show dev vxlan0` | Both gateways |
 | Tunnel forwarding | `tcpdump -i vxlan0` | Both gateways |
 | End-to-end latency | `ping -i 0.2 -c 100` | Test VSI / Test VM |
 | MAC seen by hosts | `arp -n` | Test VSI / Test VM |
-| BGP session state | `bridge link show dev vxlan0` | Both gateways |
-| /32 routes active | `bridge fdb show dev vxlan0` | Both gateways |
+| Bridge health | `bridge link show dev vxlan0` | Both gateways |
+| FDB entries | `bridge fdb show dev vxlan0` | Both gateways |
 | VPC custom routes | `ibmcloud is vpc-routing-table-routes` | CLI |
 | IP spoofing enabled | `ibmcloud is instance-network-interface` | CLI |
 | SG rules | `ibmcloud is security-group-rules <sg-id>` | CLI |
@@ -461,13 +489,13 @@ esxcli network ip interface list | grep -E "Name|MTU"
 
 | Symptom | Likely Cause | Fix |
 |---|---|---|
-| Ping fails, no ARP reply | Proxy ARP not enabled | `echo 1 > /proc/sys/net/ipv4/conf/eth0/proxy_arp` |
+| Ping fails, no ARP reply | Bridge not forwarding or interface not attached to br0 | `ip link set eth0 master br0 && ip link set br0 up` |
 | ARP reply has wrong MAC | Traffic bypassing L2 VPN VSI | Check egress CR is attached to correct routing table |
 | Tunnel ping fails | SG blocking UDP 4789 | Add SG rule for UDP 4789 from remote IP |
 | Forwarded packets dropped by VPC | IP spoofing disabled on L2 VPN VSI NI | `ibmcloud is instance-network-interface-update ... --allow-ip-spoofing true` |
 | Bridge not forwarding | neigh_suppress not enabled or port not attached | `bridge link set dev vxlan0 neigh_suppress on` |
 | Migration: traffic still going on-prem | Stale bridge FDB entry, no GARP sent | Send GARP with `arping -A`, wait for FDB age-out |
-| MTU issues | GRE overhead not accounted for | Set MTU 1476 on tun0 (1500 - 24 byte GRE header) |
+| MTU issues | VXLAN overhead not accounted for | Set MTU 1450 on vxlan0 (1500 - 50 byte VXLAN header) |
 
 ---
 
