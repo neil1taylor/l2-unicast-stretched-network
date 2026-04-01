@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create NSX-T segment, upload Ubuntu cloud OVA, deploy L2 VPN Host + test VMs
+# Create NSX-T segment, upload Ubuntu cloud OVA, deploy L2 VPN Host + test VMs (VXLAN bridge)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../lib/common.sh"
@@ -238,8 +238,6 @@ log_info "  VM-B ($VMWARE_VM_B_IP): $VM_B_MAC"
 CONF_FILE="${PROJECT_ROOT}/config/vpc.conf"
 
 sed -i.bak "s|^VMWARE_L2VPN_HOST_IP=.*|VMWARE_L2VPN_HOST_IP=\"${L2VPN_HOST_IP}\"|" "$CONF_FILE"
-sed -i.bak "s|^VMWARE_VM_A_MAC=.*|VMWARE_VM_A_MAC=\"${VM_A_MAC}\"|" "$CONF_FILE"
-sed -i.bak "s|^VMWARE_VM_B_MAC=.*|VMWARE_VM_B_MAC=\"${VM_B_MAC}\"|" "$CONF_FILE"
 sed -i.bak "s|^VMWARE_VM_A_NAME=.*|VMWARE_VM_A_NAME=\"vm-a\"|" "$CONF_FILE"
 sed -i.bak "s|^VMWARE_VM_B_NAME=.*|VMWARE_VM_B_NAME=\"vm-b\"|" "$CONF_FILE"
 sed -i.bak "s|^VMWARE_SSH_USER=.*|VMWARE_SSH_USER=\"ubuntu\"|" "$CONF_FILE"
@@ -276,37 +274,28 @@ if (( ELAPSED >= 300 )); then
   exit 0
 fi
 
-log_info "Configuring L2 VPN Host for tunnel and BGP"
+log_info "Installing bridge-utils on L2 VPN Host"
 
 ssh $SSH_OPTS_VM -i "$SSH_KEY" ubuntu@"$L2VPN_HOST_IP" "sudo bash -s" <<'REMOTE_SCRIPT'
 set -e
 
-# Install packages
+# Install packages (no FRR needed)
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq net-tools tcpdump arping frr
+apt-get install -y -qq net-tools tcpdump arping bridge-utils
 
-# Enable IP forwarding and proxy ARP
+# Enable IP forwarding
 cat > /etc/sysctl.d/99-l2ext.conf <<SYSCTL
-net.ipv4.conf.ens192.proxy_arp=1
-net.ipv4.conf.all.proxy_arp=1
 net.ipv4.ip_forward=1
 SYSCTL
 sysctl --system >/dev/null
-
-# Enable BGP in FRR
-sed -i 's/bgpd=no/bgpd=yes/' /etc/frr/daemons
 REMOTE_SCRIPT
 
-# SCP the FRR config
-scp $SSH_OPTS_VM -i "$SSH_KEY" "${PROJECT_ROOT}/config/frr-vmware.conf" ubuntu@"$L2VPN_HOST_IP":/tmp/frr.conf
-ssh $SSH_OPTS_VM -i "$SSH_KEY" ubuntu@"$L2VPN_HOST_IP" "sudo cp /tmp/frr.conf /etc/frr/frr.conf && sudo systemctl restart frr && sudo systemctl enable frr"
-
-log_pass "L2 VPN Host configured (FRR BGP + proxy ARP)"
+log_pass "L2 VPN Host base packages installed"
 
 # Note: GRE tunnel on VMware side can only be created after VPC side is up
 # (needs the L2 VPN VSI private IP as the remote endpoint)
-log_info "GRE tunnel on L2 VPN Host will be created after VPC provisioning (needs VPC-side IP)"
+log_info "VXLAN bridge on L2 VPN Host will be configured after VPC provisioning (needs VPC-side IP)"
 
 log_pass "VMware setup complete"
 echo ""
@@ -316,4 +305,4 @@ log_info "  L2 VPN Host: $L2VPN_HOST_NAME ($L2VPN_HOST_IP) — MAC: $L2VPN_HOST_
 log_info "  VM-A: vm-a ($VMWARE_VM_A_IP) — MAC: $VM_A_MAC"
 log_info "  VM-B: vm-b ($VMWARE_VM_B_IP) — MAC: $VM_B_MAC"
 log_info ""
-log_info "Next: run VPC provisioning scripts (01-06), then configure GRE tunnel on L2 VPN Host"
+log_info "Next: run VPC provisioning scripts (01-06), then configure VXLAN bridge on L2 VPN Host"
