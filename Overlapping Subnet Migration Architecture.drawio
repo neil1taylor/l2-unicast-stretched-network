@@ -1,0 +1,115 @@
+<mxfile host="Electron" agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) draw.io/27.0.9 Chrome/134.0.6998.205 Electron/35.4.0 Safari/537.36" version="27.0.9">
+  <diagram id="y2p2RjK-Ud7dZeH6cmF-" name="Page-1">
+    <mxGraphModel dx="1426" dy="854" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="100" value="IBM Cloud VPC (eu-de)" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];shape=mxgraph.ibm2.group;ibmNoTitle=0;ibmBorderColor=#006699;ibmBGColor=#EBF5FB;fontStyle=1;fontSize=13;fontColor=#006699;strokeColor=#006699;strokeWidth=2;fillColor=#EBF5FB;verticalAlign=top;spacingTop=5;" parent="1" vertex="1">
+          <mxGeometry x="40" y="40" width="900" height="700" as="geometry" />
+        </mxCell>
+        <mxCell id="101" value="Subnet A&#xa;192.168.10.0/24" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=11;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="70" y="120" width="310" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="102" value="Subnet B&#xa;10.20.0.0/24 (Transit)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;fontSize=11;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="430" y="120" width="280" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="103" value="On-Premises (VMware)" style="points=[[0,0],[0.25,0],[0.5,0],[0.75,0],[1,0],[1,0.25],[1,0.5],[1,0.75],[1,1],[0.75,1],[0.5,1],[0.25,1],[0,1],[0,0.75],[0,0.5],[0,0.25]];shape=mxgraph.ibm2.group;ibmNoTitle=0;ibmBorderColor=#5D7B8A;ibmBGColor=#F2F3F4;fontStyle=1;fontSize=13;fontColor=#5D7B8A;strokeColor=#5D7B8A;strokeWidth=2;fillColor=#F2F3F4;verticalAlign=top;spacingTop=5;" parent="1" vertex="1">
+          <mxGeometry x="1000" y="40" width="610" height="700" as="geometry" />
+        </mxCell>
+        <mxCell id="104" value="VLAN 192.168.10.0/24&#xa;(NSX Overlay Segment)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=11;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="1030" y="120" width="550" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="200" value="&lt;b&gt;VSI 1&lt;/b&gt;&#xa;IP: 192.168.10.10&#xa;&#xa;Default GW: 192.168.10.1&#xa;Egress CR: 0.0.0.0/0 → L2 VPN VSI&#xa;&#xa;IP Spoofing: Disabled" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="100" y="200" width="220" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="201" value="&lt;b&gt;VSI 2&lt;/b&gt;&#xa;IP: 192.168.10.20&#xa;&#xa;Default GW: 192.168.10.1&#xa;Egress CR: 0.0.0.0/0 → L2 VPN VSI&#xa;&#xa;IP Spoofing: Disabled" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="100" y="430" width="220" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="202" value="&lt;b&gt;L2 VPN VSI&lt;/b&gt;&#xa;(Ubuntu Linux)&#xa;&#xa;eth0: 10.20.0.x (Subnet B)&#xa;br0: bridges eth0 + vxlan0&#xa;vxlan0: VNI 100, UDP 4789&#xa;&#xa;⚠ IP Spoofing: ENABLED&#xa;IP Forward: ON&#xa;ARP Suppression: neigh_suppress on&#xa;&#xa;MACs learned automatically via bridge FDB" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="455" y="180" width="230" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="203" value="Egress CR&#xa;0.0.0.0/0 → L2 VPN VSI" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=9;fontStyle=2;" parent="1" vertex="1" connectable="0">
+          <mxGeometry x="320" y="245" width="140" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="204" value="Egress CR&#xa;0.0.0.0/0 → L2 VPN VSI" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=9;fontStyle=2;" parent="1" vertex="1" connectable="0">
+          <mxGeometry x="320" y="475" width="140" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="300" value="&lt;b&gt;L2 VPN Host&lt;/b&gt;&#xa;(Ubuntu Linux)&#xa;&#xa;eth0: 192.168.10.5&#xa;br0: bridges eth0 + vxlan0&#xa;vxlan0: VNI 100, UDP 4789&#xa;&#xa;IP Forward: ON&#xa;ARP Suppression: neigh_suppress on&#xa;&#xa;MACs learned automatically via bridge FDB" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f2f3f4;strokeColor=#5D7B8A;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1060" y="180" width="230" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="301" value="&lt;b&gt;VM-A&lt;/b&gt;&#xa;IP: 192.168.10.50&#xa;&#xa;Default GW: 192.168.10.1&#xa;(NSX T1 gateway)&#xa;&#xa;NSX Overlay Segment" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1340" y="180" width="220" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="302" value="&lt;b&gt;VM-B&lt;/b&gt;&#xa;IP: 192.168.10.60&#xa;&#xa;Default GW: 192.168.10.1&#xa;(NSX T1 gateway)&#xa;&#xa;NSX Overlay Segment" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1340" y="420" width="220" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="400" value="&lt;b&gt;VXLAN Tunnel&lt;/b&gt;&#xa;VNI: 100  |  UDP 4789&#xa;VPC (10.20.0.x) ↔ VMware (192.168.10.5)&#xa;MTU: 1450 (1500 - 50 VXLAN overhead)&#xa;&#xa;Underlay: Transit Gateway (tgw-de)&#xa;Private IPs — no public internet" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=10;arcSize=8;dashed=1;dashPattern=8 4;" parent="1" vertex="1">
+          <mxGeometry x="740" y="260" width="240" height="140" as="geometry" />
+        </mxCell>
+        <mxCell id="500" value="&lt;b&gt;Bridge FDB (Forwarding Database)&lt;/b&gt;&#xa;&#xa;MACs learned automatically by br0:&#xa;  Local MACs (eth0 port) → forward direct&#xa;  Remote MACs (vxlan0 port) → VXLAN encap&#xa;&#xa;ARP suppression: bridge answers ARP locally&#xa;from neighbor cache — no broadcast flooding" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=9;arcSize=5;align=left;spacingLeft=8;" parent="1" vertex="1">
+          <mxGeometry x="430" y="480" width="420" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="501" value="&lt;b&gt;VPC Custom Routes (Egress)&lt;/b&gt;&#xa;&#xa;0.0.0.0/0 → L2 VPN VSI (br0)&#xa;  Applied to: Subnet A routing table&#xa;&#xa;&lt;b&gt;TGW Prefix Filter (l2ext-vpc connection)&lt;/b&gt;&#xa;  Default: DENY (blocks 192.168.10.0/24)&#xa;  Permit: 10.20.0.0/24 only (VXLAN underlay)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=9;arcSize=5;align=left;spacingLeft=8;" parent="1" vertex="1">
+          <mxGeometry x="70" y="600" width="340" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="502" value="&lt;b&gt;VMware / NSX Config&lt;/b&gt;&#xa;&#xa;NSX Overlay Segment: l2ext-192-168-10-0&#xa;  Subnet: 192.168.10.0/24&#xa;  T1 Gateway: T1-workload-vcsvsan&#xa;&#xa;L2 VPN Host bridges eth0 ↔ vxlan0&#xa;via Linux br0 (neigh_suppress on)&#xa;&#xa;TGW advertises 192.168.10.0/24 via NSX" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f2f3f4;strokeColor=#5D7B8A;fontSize=9;arcSize=5;align=left;spacingLeft=8;" parent="1" vertex="1">
+          <mxGeometry x="1030" y="490" width="310" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="503" value="&lt;b&gt;Migration Flow (VM-A: 192.168.10.50)&lt;/b&gt;&#xa;&#xa;1. Power off VM-A on VMware&#xa;   MAC ages out of bridge FDB&#xa;&#xa;2. Provision VPC VSI with same IP&#xa;   (192.168.10.50 as secondary)&#xa;&#xa;3. New VSI sends GARP&#xa;   Bridge learns MAC on local port&#xa;&#xa;4. Traffic stays local in VPC&#xa;   No route changes needed" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=9;arcSize=5;align=left;spacingLeft=8;" parent="1" vertex="1">
+          <mxGeometry x="1360" y="590" width="220" height="190" as="geometry" />
+        </mxCell>
+        <mxCell id="600" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.3;entryDx=0;entryDy=0;strokeColor=#82b366;strokeWidth=2;" parent="1" source="200" target="202" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="600l" value="Egress CR 0.0.0.0/0&#xa;(L3 forwarding)" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;" parent="600" vertex="1" connectable="0">
+          <mxGeometry x="-0.1" y="-1" relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="601" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.7;entryDx=0;entryDy=0;strokeColor=#82b366;strokeWidth=2;" parent="1" source="201" target="202" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="601l" value="Egress CR 0.0.0.0/0&#xa;(L3 forwarding)" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;" parent="601" vertex="1" connectable="0">
+          <mxGeometry x="-0.1" y="1" relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="602" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#d6b656;strokeWidth=2;dashed=1;dashPattern=8 4;" parent="1" source="202" target="400" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="602l" value="VXLAN / vxlan0&#xa;VNI 100" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;" parent="602" vertex="1" connectable="0">
+          <mxGeometry y="-1" relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="603" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#d6b656;strokeWidth=2;dashed=1;dashPattern=8 4;" parent="1" source="400" target="300" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="603l" value="VXLAN / vxlan0&#xa;VNI 100" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;" parent="603" vertex="1" connectable="0">
+          <mxGeometry y="-1" relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="604" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;exitX=1;exitY=0.3;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#82b366;strokeWidth=2;" parent="1" source="300" target="301" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="604l" value="Bridge FDB&#xa;MAC learned" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;" parent="604" vertex="1" connectable="0">
+          <mxGeometry y="-1" relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="605" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;exitX=1;exitY=0.7;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#82b366;strokeWidth=2;" parent="1" source="300" target="302" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="605l" value="Bridge FDB&#xa;MAC learned" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;" parent="605" vertex="1" connectable="0">
+          <mxGeometry y="1" relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="700" value="① VSI 1 sends packet to 192.168.10.50&#xa;   → egress CR steers to L2 VPN VSI&#xa;② br0 looks up destination MAC in FDB&#xa;   → MAC on vxlan0 port → VXLAN encap&#xa;③ VXLAN packet traverses TGW to VMware&#xa;④ VMware br0 decaps → forwards via eth0&#xa;⑤ VM-A receives packet on overlay segment" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=9;fontColor=#000000;" parent="1" vertex="1">
+          <mxGeometry x="430" y="670" width="420" height="100" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
