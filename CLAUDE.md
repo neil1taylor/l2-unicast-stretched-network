@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Automation for simulating HCX-style L2 network extension over L3 between VMware on-premises and IBM Cloud VPC. Uses GRE tunnels, proxy ARP, /32 host routes, and FRR BGP to allow VMs to retain their IP addresses during migration — without native L2 bridging.
+Automation for simulating HCX-style L2 network extension over L3 between VMware on-premises and IBM Cloud VPC. Uses VXLAN tunnels with Linux bridge and ARP suppression (neigh_suppress) to allow VMs to retain their IP addresses during migration — MAC learning handles forwarding automatically.
 
 Connectivity between VMware and VPC is via an existing **Transit Gateway** (private IPs, no public internet). Management access to VSIs is via **VPN**.
 
