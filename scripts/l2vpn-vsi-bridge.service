@@ -1,0 +1,13 @@
+[Unit]
+Description=L2 Extension VXLAN-over-WireGuard Bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/setup-vxlan-bridge.sh
+ExecStop=/bin/bash -c 'ip link del br0 2>/dev/null; ip link del vxlan0 2>/dev/null; ip link del wg0 2>/dev/null'
+
+[Install]
+WantedBy=multi-user.target
