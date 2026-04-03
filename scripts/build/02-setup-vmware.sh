@@ -120,6 +120,98 @@ else
 fi
 
 # ═══════════════════════════════════════════════════
+# Step 1b-ii: SNAT rules on T0 for l2ext segments
+# ═══════════════════════════════════════════════════
+# VMs on the custom T1 segments (192.168.2.0/24, 192.168.10.0/24) need SNAT
+# on the T0 to reach the IBM Cloud service network (DNS, mirrors) and public
+# internet (apt repos). The BCR has no return route for these overlay subnets.
+
+# Discover T0 private uplink IP (used for service network SNAT)
+T0_PRIVATE_IP=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/locale-services/T0-workload-vcsvsan-SR/interfaces" | \
+  jq -r '.results[] | select(.display_name | test("private-uplink-01")) | .subnets[0].ip_addresses[0] // empty')
+
+# Discover existing public SNAT IP from T0 (reuse same translated address)
+# Match public uplink IPs — the T0's public uplinks are on the same subnet
+T0_PUBLIC_SNAT_IP=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/locale-services/T0-workload-vcsvsan-SR/interfaces" | \
+  jq -r '[.results[] | select(.display_name | test("public-uplink")) | .subnets[0].ip_addresses[0]] | first // empty')
+
+if [[ -z "$T0_PRIVATE_IP" ]]; then
+  log_warn "Could not discover T0 private uplink IP — skipping SNAT rules"
+elif [[ -z "$T0_PUBLIC_SNAT_IP" ]]; then
+  log_warn "Could not discover T0 public SNAT IP — skipping public SNAT"
+else
+  for seg_name in "transport" "workload"; do
+    if [[ "$seg_name" == "transport" ]]; then
+      seg_cidr="192.168.2.0/24"
+    else
+      seg_cidr="192.168.10.0/24"
+    fi
+
+    # Private SNAT: segment → IBM private network (10.0.0.0/8) via T0 private uplink
+    # BCR doesn't know overlay subnets — SNAT required for all BCR-bound traffic
+    # Inbound traffic from TGW/GRE is unaffected (SNAT only matches by source)
+    RULE_ID="l2ext-${seg_name}-private-10-snat"
+    RULE_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" 2>/dev/null | jq -r '.id // empty')
+    if [[ -n "$RULE_EXISTS" ]]; then
+      log_info "SNAT rule '$RULE_ID' already exists"
+    else
+      log_info "Creating SNAT: $seg_cidr → $T0_PRIVATE_IP (dest 10.0.0.0/8)"
+      nsx_api PATCH "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" -d "{
+        \"display_name\": \"${RULE_ID}\",
+        \"action\": \"SNAT\",
+        \"source_network\": \"${seg_cidr}\",
+        \"destination_network\": \"10.0.0.0/8\",
+        \"translated_network\": \"${T0_PRIVATE_IP}\",
+        \"enabled\": true,
+        \"logging\": false,
+        \"sequence_number\": 99
+      }" >/dev/null
+      log_pass "SNAT created: $RULE_ID"
+    fi
+
+    # Private SNAT: segment → IBM service network (161.26.0.0/16) via T0 private uplink
+    RULE_ID="l2ext-${seg_name}-private-snat"
+    RULE_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" 2>/dev/null | jq -r '.id // empty')
+    if [[ -n "$RULE_EXISTS" ]]; then
+      log_info "SNAT rule '$RULE_ID' already exists"
+    else
+      log_info "Creating SNAT: $seg_cidr → $T0_PRIVATE_IP (dest 161.26.0.0/16)"
+      nsx_api PATCH "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" -d "{
+        \"display_name\": \"${RULE_ID}\",
+        \"action\": \"SNAT\",
+        \"source_network\": \"${seg_cidr}\",
+        \"destination_network\": \"161.26.0.0/16\",
+        \"translated_network\": \"${T0_PRIVATE_IP}\",
+        \"enabled\": true,
+        \"logging\": false,
+        \"sequence_number\": 100
+      }" >/dev/null
+      log_pass "SNAT created: $RULE_ID"
+    fi
+
+    # Public SNAT: segment → any destination via T0 public uplink IP
+    # NSX does not accept 0.0.0.0/0 as destination_network — omit for "any"
+    RULE_ID="l2ext-${seg_name}-public-snat"
+    RULE_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" 2>/dev/null | jq -r '.id // empty')
+    if [[ -n "$RULE_EXISTS" ]]; then
+      log_info "SNAT rule '$RULE_ID' already exists"
+    else
+      log_info "Creating SNAT: $seg_cidr → $T0_PUBLIC_SNAT_IP (any destination)"
+      nsx_api PATCH "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" -d "{
+        \"display_name\": \"${RULE_ID}\",
+        \"action\": \"SNAT\",
+        \"source_network\": \"${seg_cidr}\",
+        \"translated_network\": \"${T0_PUBLIC_SNAT_IP}\",
+        \"enabled\": true,
+        \"logging\": false,
+        \"sequence_number\": 101
+      }" >/dev/null
+      log_pass "SNAT created: $RULE_ID"
+    fi
+  done
+fi
+
+# ═══════════════════════════════════════════════════
 # Step 1c: Create NSX-T overlay segments on the T1
 # ═══════════════════════════════════════════════════
 
@@ -162,7 +254,7 @@ create_segment() {
 }
 
 # Management segment (non-overlapping — VXLAN underlay, SSH access)
-create_segment "$NSX_SEGMENT_MGMT" "$NSX_SEGMENT_MGMT_GW"
+create_segment "$NSX_SEGMENT_TRANSPORT" "$NSX_SEGMENT_TRANSPORT_GW"
 
 # Workload segment (overlapping 192.168.10.0/24 — bridged with vxlan0)
 create_segment "$NSX_SEGMENT_WORKLOAD" "$NSX_SEGMENT_WORKLOAD_GW"
@@ -184,11 +276,11 @@ nsx_api PATCH "/policy/api/v1/infra/segments/${NSX_SEGMENT_WORKLOAD}/segment-dis
 log_pass "MAC learning + unknown unicast flooding enabled on ${NSX_SEGMENT_WORKLOAD}"
 
 save_state "NSX_SEGMENT_WORKLOAD" "$NSX_SEGMENT_WORKLOAD"
-save_state "NSX_SEGMENT_MGMT" "$NSX_SEGMENT_MGMT"
+save_state "NSX_SEGMENT_TRANSPORT" "$NSX_SEGMENT_TRANSPORT"
 
 # Wait for segments to appear in vCenter as networks
 log_info "Waiting for segments to appear as vCenter networks..."
-for seg in "$NSX_SEGMENT_MGMT" "$NSX_SEGMENT_WORKLOAD"; do
+for seg in "$NSX_SEGMENT_TRANSPORT" "$NSX_SEGMENT_WORKLOAD"; do
   NETWORK_FOUND=false
   for i in $(seq 1 30); do
     if govc ls network/ 2>/dev/null | grep -q "$seg"; then
@@ -284,7 +376,7 @@ write_files:
               - ${vm_ip}/24
             gateway4: 192.168.10.1
             nameservers:
-              addresses: [8.8.8.8]
+              addresses: [161.26.0.10, 161.26.0.11]
 runcmd:
   - netplan apply
 CLOUDINIT
@@ -329,7 +421,7 @@ deploy_l2vpn_host() {
   # Clone with NIC 1 on management segment
   govc vm.clone \
     -vm "$TEMPLATE_NAME" \
-    -net "$NSX_SEGMENT_MGMT" \
+    -net "$NSX_SEGMENT_TRANSPORT" \
     -on=false \
     "$vm_name"
 
@@ -370,10 +462,10 @@ write_files:
             routes:
               - to: default
                 via: 192.168.2.1
-              - to: 10.20.0.0/24
+              - to: ${SUBNET_B_CIDR}
                 via: 192.168.2.1
             nameservers:
-              addresses: [8.8.8.8]
+              addresses: [161.26.0.10, 161.26.0.11]
           ens224:
             dhcp4: false
             dhcp6: false
@@ -403,7 +495,7 @@ META
     -e "guestinfo.metadata=${metadata_b64}"
 
   govc vm.power -on "$vm_name"
-  log_pass "L2 VPN Host '$vm_name' cloned (mgmt: $NSX_SEGMENT_MGMT, workload: $NSX_SEGMENT_WORKLOAD)"
+  log_pass "L2 VPN Host '$vm_name' cloned (transport: $NSX_SEGMENT_TRANSPORT, workload: $NSX_SEGMENT_WORKLOAD)"
 }
 
 # Deploy L2 VPN Host (two NICs: management + workload)

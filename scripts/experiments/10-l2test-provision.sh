@@ -30,8 +30,9 @@ save_state "L2TEST_VSI_2_IP" "$L2TEST_VSI_2_IP"
 
 # Add /32 routes on L2 VPN VSI so jump-host SSH works for these new IPs
 log_info "Adding /32 routes on L2 VPN VSI for l2test VSIs"
-run_on_vsi "$L2VPN_PRIVATE_IP" "ip route replace ${L2TEST_VSI_1_IP}/32 via 10.20.0.1 dev br0 2>/dev/null || true"
-run_on_vsi "$L2VPN_PRIVATE_IP" "ip route replace ${L2TEST_VSI_2_IP}/32 via 10.20.0.1 dev br0 2>/dev/null || true"
+SUBNET_B_GW=$(echo "$SUBNET_B_CIDR" | sed 's|\.[0-9]*/.*|.1|')
+run_on_vsi "$L2VPN_PRIVATE_IP" "ip route replace ${L2TEST_VSI_1_IP}/32 via ${SUBNET_B_GW} dev br0 2>/dev/null || true"
+run_on_vsi "$L2VPN_PRIVATE_IP" "ip route replace ${L2TEST_VSI_2_IP}/32 via ${SUBNET_B_GW} dev br0 2>/dev/null || true"
 
 # Wait for SSH on both VSIs via jump host
 log_info "Waiting for SSH on l2test-vsi-1 ($L2TEST_VSI_1_IP)"

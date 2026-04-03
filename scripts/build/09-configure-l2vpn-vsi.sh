@@ -2,10 +2,10 @@
 # Configure the L2 VPN VSI: WireGuard tunnel + VXLAN over WireGuard + Linux bridge
 #
 # Architecture:
-#   ens3 (Subnet B, 10.20.0.4) ──┐
-#                                 ├── br0 (VNI MAC, carries 10.20.0.4/24)
+#   ens3 (Subnet B) ─────────────┐
+#                                 ├── br0 (VNI MAC, carries Subnet B IP)
 #   vxlan0 (172.16.255.1→.2) ────┘
-#     └── over wg0 (10.20.0.4 → 192.168.2.12, encrypted UDP)
+#     └── over wg0 (L2VPN_PRIVATE_IP → 192.168.2.12, encrypted UDP)
 #
 # The VXLAN runs inside the WireGuard tunnel so the VPC fabric
 # cannot inspect the inner L2 frames. MAC learning is automatic.

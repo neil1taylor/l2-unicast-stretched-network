@@ -17,9 +17,9 @@ Subnet A  192.168.10.0/24                    VLAN  192.168.10.0/24
   ...up to hundreds of VSIs                    ...up to hundreds of VMs
   Egress CR 0.0.0.0/0 → L2 VPN VSI
                                              L2 VPN Host (Ubuntu cloud-init VM)
-Subnet B  10.20.0.0/24 (transit)               provisioned via vCenter API
+Subnet B  192.168.20.0/24 (transit)               provisioned via vCenter API
   L2 VPN VSI                                   eth0 on 192.168.10.0/24 portgroup
-    eth0 (10.20.0.x) ─┐                        eth0 ─┐
+    eth0 (192.168.20.x) ─┐                        eth0 ─┐
                       br0                            br0
     vxlan0 ───────────┘                        vxlan0 ─┘
          └────── VXLAN VNI 100 (UDP 4789) ──────┘
@@ -29,7 +29,7 @@ Both bridges: neigh_suppress on → ARP stays local once learned
 ```
 
 ### What stays the same
-- VPC Subnet A (192.168.10.0/24) and Subnet B (10.20.0.0/24)
+- VPC Subnet A (192.168.10.0/24) and Subnet B (192.168.20.0/24)
 - IP spoofing enabled on L2 VPN VSI NIC
 - Egress custom routes on Subnet A steering traffic to L2 VPN VSI
 - Connectivity via Transit Gateway (private IPs, no public internet)

@@ -15,7 +15,7 @@ See [design.md](design.md) for the full technical design, traffic flows, and tro
 ## Architecture
 
 ```
-VPC Subnet B (10.20.0.0/24)             VMware (192.168.10.0/24)
+VPC Subnet B (192.168.20.0/24)             VMware (192.168.10.0/24)
 ┌─────────────────────┐                 ┌──────────────────────┐
 │ L2 VPN VSI          │                 │ L2 VPN Host          │
 │ ens3 ──┐            │                 │          ┌── ens224  │

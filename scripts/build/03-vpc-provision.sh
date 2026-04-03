@@ -26,7 +26,7 @@ done
 SUBNET_A_ID=$(ic_ensure_subnet "$SUBNET_A_NAME" "$VPC_ID" "$SUBNET_A_CIDR" "$ZONE")
 save_state "SUBNET_A_ID" "$SUBNET_A_ID"
 
-# Create Subnet B (transit — 10.20.0.0/24)
+# Create Subnet B (transit)
 SUBNET_B_ID=$(ic_ensure_subnet "$SUBNET_B_NAME" "$VPC_ID" "$SUBNET_B_CIDR" "$ZONE")
 save_state "SUBNET_B_ID" "$SUBNET_B_ID"
 

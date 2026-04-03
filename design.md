@@ -66,7 +66,7 @@ This document uses networking terms that may not be familiar to all readers. Thi
 |------|---------|
 | **CIDR (Classless Inter-Domain Routing)** | A notation for IP address ranges. `192.168.10.0/24` means "the first 24 bits are the network prefix" — so the range is 192.168.10.0 through 192.168.10.255 (256 addresses). `/32` means a single host address. |
 | **Subnet** | A range of IP addresses that share a common prefix. Hosts on the same subnet can communicate at L2 (via ARP + switching) without needing a router. |
-| **Next hop** | The IP address of the next router to forward a packet to. When a routing table says `192.168.10.4/32 via 10.20.0.1`, the next hop is 10.20.0.1. |
+| **Next hop** | The IP address of the next router to forward a packet to. When a routing table says `192.168.10.4/32 via 192.168.20.1`, the next hop is 192.168.20.1. |
 | **Longest-prefix match** | How routers choose between overlapping routes. If both `192.168.10.0/24` and `192.168.10.4/32` match a destination, the `/32` wins because it's more specific (longer prefix). This is how /32 return routes override the /24 bridge route. |
 | **IP forwarding** | When a Linux host receives a packet destined for another IP, it can either drop it (default) or forward it to the next hop (when `sysctl net.ipv4.ip_forward=1`). The L2 VPN VSI has forwarding enabled because it acts as a router between subnets. |
 | **Custom route / egress CR** | A VPC routing rule that overrides default routing. An egress custom route intercepts outbound traffic and redirects it — e.g., "all traffic from Subnet A goes via the L2 VPN VSI." However, custom routes do NOT fire for same-subnet destinations. |
@@ -213,15 +213,15 @@ This was verified by testing every guest-side routing approach — none bypass t
 | Egress CR `0.0.0.0/0 → L2 VPN VSI` on Subnet A | Does not fire for 192.168.10.x destinations — fabric handles same-subnet at L2 |
 | Guest route `192.168.10.0/24 via 192.168.10.1` (force gateway) | Packet still dropped — fabric inspects dst IP, not guest routing table |
 | Guest route `192.168.10.50/32 via 192.168.10.1` (/32 override) | Same result — fabric drops before routing table is consulted |
-| Guest route `192.168.10.50/32 via 10.20.0.4` (cross-subnet next-hop) | Same result — fabric sees dst IP in subnet CIDR, handles at L2 |
+| Guest route `192.168.10.50/32 via 192.168.20.4` (cross-subnet next-hop) | Same result — fabric sees dst IP in subnet CIDR, handles at L2 |
 
-This fabric behavior is what makes the L2 VPN VSI essential — it sits on **Subnet B** (10.20.0.0/24), so its traffic to 192.168.10.x is cross-subnet and routes normally through br0/vxlan0 to VMware.
+This fabric behavior is what makes the L2 VPN VSI essential — it sits on **Subnet B** (192.168.20.0/24), so its traffic to 192.168.10.x is cross-subnet and routes normally through br0/vxlan0 to VMware.
 
 #### Traffic Paths
 
 - **VPC → VMware:** The L2 VPN VSI (192.168.10.254 on br0) bridges traffic to VMware via vxlan0. Subnet A VSIs reach VMware VMs by routing through the L2 VPN VSI.
-- **VMware → VPC Subnet A:** Traffic from VMware arrives at the L2 VPN VSI via vxlan0/br0. `/32` routes for each Subnet A VSI point to the VPC gateway (10.20.0.1), so the L2 VPN VSI IP-forwards return traffic to Subnet A via VPC cross-subnet routing. IP spoofing on the L2 VPN VSI's VNI allows this.
-- **SSH to Subnet A VSIs:** Reachable by jumping through the L2 VPN VSI (`ssh -J ubuntu@10.20.0.4 ubuntu@192.168.10.4`), since the L2 VPN VSI has /32 routes to Subnet A IPs.
+- **VMware → VPC Subnet A:** Traffic from VMware arrives at the L2 VPN VSI via vxlan0/br0. `/32` routes for each Subnet A VSI point to the VPC gateway (192.168.20.1), so the L2 VPN VSI IP-forwards return traffic to Subnet A via VPC cross-subnet routing. IP spoofing on the L2 VPN VSI's VNI allows this.
+- **SSH to Subnet A VSIs:** Reachable by jumping through the L2 VPN VSI (`ssh -J ubuntu@192.168.20.4 ubuntu@192.168.10.4`), since the L2 VPN VSI has /32 routes to Subnet A IPs.
 
 ### /32 Return Route Architecture
 
@@ -229,9 +229,9 @@ The L2 VPN VSI's routing table uses longest-prefix match to handle both directio
 
 ```
 192.168.10.0/24 dev br0 proto kernel scope link src 192.168.10.254   # VMware (ARP via vxlan0)
-192.168.10.4 via 10.20.0.1 dev br0                                   # test-vsi-1 → VPC gateway
-192.168.10.5 via 10.20.0.1 dev br0                                   # test-vsi-2 → VPC gateway
-192.168.10.8 via 10.20.0.1 dev br0                                   # l2test-vsi-1 → VPC gateway
+192.168.10.4 via 192.168.20.1 dev br0                                   # test-vsi-1 → VPC gateway
+192.168.10.5 via 192.168.20.1 dev br0                                   # test-vsi-2 → VPC gateway
+192.168.10.8 via 192.168.20.1 dev br0                                   # l2test-vsi-1 → VPC gateway
 ```
 
 - `.50` (VMware) → matches /24 only → br0 → ARP via vxlan0 → VMware tunnel
@@ -349,7 +349,7 @@ VMware-initiated traffic to a VPC Subnet A VSI.
 2. MAC for .4 is unknown locally — MAC discovery profile floods to all ports including ens224
 3. L2 VPN Host bridge: dst MAC learned on vxlan0 → VXLAN encap → WireGuard → TGW → VPC
 4. L2 VPN VSI receives on vxlan0 → br0 → kernel (dst IP .4 ≠ own IP)
-5. Kernel IP forwards: /32 route for .4 → VPC gateway (10.20.0.1) → cross-subnet → **delivered to test-vsi-1**
+5. Kernel IP forwards: /32 route for .4 → VPC gateway (192.168.20.1) → cross-subnet → **delivered to test-vsi-1**
 
 **Return (.4 → .50):**
 6. test-vsi-1 replies to .50 — egress CR `0.0.0.0/0` → L2 VPN VSI
@@ -436,15 +436,15 @@ Both the VPC (Subnet A: 192.168.10.0/24) and VMware (VLAN: 192.168.10.0/24) adve
 
 | TGW Connection | Default Filter | Explicit Permits |
 |---|---|---|
-| `l2ext-vpc` (VPC) | **deny** | 10.20.0.0/24 only (transit subnet for VXLAN underlay) |
+| `l2ext-vpc` (VPC) | **deny** | 192.168.20.0/24 only (transit subnet for VXLAN underlay) |
 | VMware/classic + GRE edges | permit | all (includes 192.168.10.0/24) |
 
-The VPC connection denies all prefixes by default, then permits only Subnet B (10.20.0.0/24). This means:
+The VPC connection denies all prefixes by default, then permits only Subnet B (192.168.20.0/24). This means:
 - The TGW sees 192.168.10.0/24 **only from VMware** — no conflict
-- The TGW sees 10.20.0.0/24 from VPC — the VXLAN tunnel underlay routes correctly
+- The TGW sees 192.168.20.0/24 from VPC — the VXLAN tunnel underlay routes correctly
 - All L2 forwarding between the overlapping subnets is handled by the VXLAN bridge, not TGW routing
 
-The WireGuard outer transport uses 192.168.2.12 (transport segment on ens192) as the VMware endpoint — this avoids the overlapping 192.168.10.0/24 prefix. The transport segment (192.168.2.0/24) is on a dedicated distributed-only T1 (`l2ext-t1`) and is advertised via the TGW, reachable from VPC Subnet B. VXLAN runs inside WireGuard using tunnel IPs (172.16.255.1 ↔ 172.16.255.2), not directly over the underlay.
+The WireGuard outer transport uses 192.168.2.12 (transport segment on ens192) as the VMware endpoint — this avoids the overlapping 192.168.10.0/24 prefix. Both segments — transport (192.168.2.0/24) and workload (192.168.10.0/24) — are on a single edge-backed T1 (`l2ext-t1`) with a locale service binding to the workload edge cluster. The L2 VPN Host connects both NICs (ens192, ens224) to this T1. The T1 advertises connected routes via the T0 to TGW, making the transport segment reachable from VPC Subnet B. The L2 VPN Host has a default route via the T1 gateway (192.168.2.1) so return traffic can reach VPC/TGW. VXLAN runs inside WireGuard using tunnel IPs (172.16.255.1 ↔ 172.16.255.2), not directly over the underlay.
 
 ---
 
@@ -458,16 +458,16 @@ Subnet A  192.168.10.0/24                    Workload Segment  192.168.10.0/24
   test-vsi-2  192.168.10.5 (VPC-assigned)       VM-B  192.168.10.60
   Egress CR 0.0.0.0/0 → L2 VPN VSI
                                              L2 VPN Host (Ubuntu, 2 NICs)
-Subnet B  10.20.0.0/24 (transit)               ens192: 192.168.2.12 (transport) │
+Subnet B  192.168.20.0/24 (transit)               ens192: 192.168.2.12 (transport) │
   L2 VPN VSI                                   ens224: workload segment ──┐
-  ens3 (10.20.0.x) ─┐                                                    br0
+  ens3 (192.168.20.x) ─┐                                                    br0
                      br0 (neigh_suppress)                           vxlan0 ─┘
   vxlan0 ────────────┘                           vxlan0 ─┘
        │                                              │
        └── VXLAN VNI 100 (172.16.255.1 ↔ 172.16.255.2) ──┘
               │                                    │
             wg0 ══════ WireGuard (encrypted) ════ wg0
-         10.20.0.x ──────── TGW ──────── 192.168.2.12
+         192.168.20.x ──────── TGW ──────── 192.168.2.12
                           (port 51820)
 
 Transport segment 192.168.2.0/24 — carries WireGuard tunnel, non-overlapping, routes via TGW
@@ -664,7 +664,7 @@ ip addr add 172.16.255.2/30 dev wg0
 ip link set wg0 up
 
 wg set wg0 peer <vpc-pubkey> endpoint <vpc-vsi-private-ip>:51820 \
-  allowed-ips 172.16.255.1/32,192.168.10.0/24,10.20.0.0/24 \
+  allowed-ips 172.16.255.1/32,192.168.10.0/24,192.168.20.0/24 \
   persistent-keepalive 25
 
 # Step 2: VXLAN over WireGuard IPs
@@ -1018,7 +1018,7 @@ ping -M do -s 8972 192.168.2.12   # 8972 + 28 = 9000
 |---|---|---|
 | Ping fails, no ARP reply | Bridge not forwarding or interface not attached to br0 | `ip link set ens3 master br0 && ip link set br0 up` |
 | Subnet A VSI can't ping VMware VM directly | VPC fabric handles 192.168.10.x at L2 — egress CR never fires for same-subnet destinations | By design: route through L2 VPN VSI (192.168.10.254) which bridges to VMware |
-| Return traffic (VMware → Subnet A) fails | Missing /32 route on L2 VPN VSI, or route daemon not running | Check `systemctl status l2vpn-route-daemon` and `journalctl -u l2vpn-route-daemon`. Manual fix: `ip route add 192.168.10.4/32 via 10.20.0.1` |
+| Return traffic (VMware → Subnet A) fails | Missing /32 route on L2 VPN VSI, or route daemon not running | Check `systemctl status l2vpn-route-daemon` and `journalctl -u l2vpn-route-daemon`. Manual fix: `ip route add 192.168.10.4/32 via 192.168.20.1` |
 | L2 VPN VSI can't ARP for VMware VMs | Overlay IP on br0 is /32 instead of /24 — kernel has no source IP for ARP | Must use `/24` address: `ip addr add 192.168.10.254/24 dev br0`. The /32 return routes override the connected /24 route for VPC IPs |
 | WireGuard tunnel ping fails | SG blocking UDP 51820 | Add SG rule for UDP 51820 from remote IP |
 | VXLAN over WireGuard not working | WireGuard tunnel not up, or VXLAN endpoints not using WG IPs | Verify `wg show` on both sides; VXLAN must use 172.16.255.x not underlay IPs |

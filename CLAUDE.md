@@ -13,7 +13,7 @@ Connectivity between VMware and VPC is via an existing **Transit Gateway** (priv
 ## Architecture
 
 ```
-VPC Subnet B (10.20.0.0/24)             VMware (192.168.10.0/24)
+VPC Subnet B (192.168.20.0/24)             VMware (192.168.10.0/24)
 ┌─────────────────────┐                 ┌──────────────────────┐
 │ L2 VPN VSI          │                 │ L2 VPN Host          │
 │ ens3 ──┐            │                 │          ┌── ens224  │
@@ -35,13 +35,13 @@ VPC Subnet B (10.20.0.0/24)             VMware (192.168.10.0/24)
 - **VXLAN** runs over WireGuard IPs (172.16.255.1 ↔ 172.16.255.2), not directly over the underlay
 - **Bridge MAC** must match the physical NIC MAC: VNI MAC on VPC, ens224 MAC on VMware — otherwise the respective fabric (VPC/NSX) drops frames
 - **NSX MAC discovery profile** with `mac_learning_enabled` + `unknown_unicast_flooding_enabled` on the workload segment — required so NSX forwards frames with unknown (VPC) MACs
-- **Transport segment** (192.168.2.0/24) on a dedicated distributed-only T1 (`l2ext-t1`) — carries WireGuard-encrypted VXLAN traffic via TGW, separate from the overlapping workload segment
+- **T1 gateway** (`l2ext-t1`) — edge-backed with locale service, hosts both the transport segment (192.168.2.0/24, gateway .1) and workload segment (192.168.10.0/24, gateway .1). L2 VPN Host connects both NICs to this T1. Default route on L2 VPN Host via 192.168.2.1 for return traffic to VPC/TGW
 - **IP spoofing** enabled on VPC L2 VPN VSI VNI — required for forwarding bridged frames
 
 ### Network Details
 
 - VPC Subnet A: 192.168.10.0/24 (workload VSIs)
-- VPC Subnet B: 10.20.0.0/24 (transit, hosts L2 VPN VSI)
+- VPC Subnet B: 192.168.20.0/24 (transit, hosts L2 VPN VSI)
 - VMware workload segment: 192.168.10.0/24 (overlapping with Subnet A by design)
 - VMware transport segment: 192.168.2.0/24 (carries WireGuard tunnel via TGW, non-overlapping)
 - WireGuard tunnel: 172.16.255.1/30 (VPC) ↔ 172.16.255.2/30 (VMware), port 51820

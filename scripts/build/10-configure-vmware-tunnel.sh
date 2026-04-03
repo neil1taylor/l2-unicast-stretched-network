@@ -9,7 +9,7 @@
 #   ens224 (workload, 192.168.10.253) ──┐
 #                                       ├── br0 (carries 192.168.10.253/24)
 #   vxlan0 (172.16.255.2→.1) ─────────┘
-#     └── over wg0 (192.168.2.12 → 10.20.0.4, encrypted UDP via TGW)
+#     └── over wg0 (192.168.2.12 → L2VPN_PRIVATE_IP, encrypted UDP via TGW)
 #
 # Must run AFTER script 06 (needs VPC WireGuard public key from state).
 
@@ -95,7 +95,7 @@ ip link set wg0 mtu ${WG_MTU}
 ip link set wg0 up
 
 wg set wg0 peer ${VPC_WG_PUBKEY} endpoint ${L2VPN_PRIVATE_IP}:${WG_PORT} \
-  allowed-ips ${WG_VPC_IP_PLAIN}/32,192.168.10.0/24,10.20.0.0/24 \
+  allowed-ips ${WG_VPC_IP_PLAIN}/32,192.168.10.0/24,${SUBNET_B_CIDR} \
   persistent-keepalive 25
 
 sysctl -w net.ipv4.ip_forward=1
@@ -111,7 +111,7 @@ save_state "VMW_WG_PUBKEY" "$VMW_PUBKEY"
 
 run_on_vsi "$L2VPN_PRIVATE_IP" "
   wg set wg0 peer ${VMW_PUBKEY} endpoint ${VMWARE_L2VPN_HOST_IP}:${WG_PORT} \
-    allowed-ips ${WG_VMW_IP_PLAIN}/32,192.168.10.0/24,10.20.0.0/24 \
+    allowed-ips ${WG_VMW_IP_PLAIN}/32,192.168.10.0/24,${SUBNET_B_CIDR} \
     persistent-keepalive 25
 "
 
@@ -119,7 +119,7 @@ run_on_vsi "$L2VPN_PRIVATE_IP" "
 run_on_vsi "$L2VPN_PRIVATE_IP" "
   sed -i 's|^WG_PEER_PUBKEY=.*|WG_PEER_PUBKEY=${VMW_PUBKEY}|' /etc/l2ext/l2ext.conf
   sed -i 's|^WG_PEER_ENDPOINT=.*|WG_PEER_ENDPOINT=${VMWARE_L2VPN_HOST_IP}:${WG_PORT}|' /etc/l2ext/l2ext.conf
-  sed -i 's|^WG_PEER_ALLOWED=.*|WG_PEER_ALLOWED=${WG_VMW_IP_PLAIN}/32,192.168.10.0/24,10.20.0.0/24|' /etc/l2ext/l2ext.conf
+  sed -i 's|^WG_PEER_ALLOWED=.*|WG_PEER_ALLOWED=${WG_VMW_IP_PLAIN}/32,192.168.10.0/24,${SUBNET_B_CIDR}|' /etc/l2ext/l2ext.conf
 "
 log_info "Updated persistence config with WireGuard peer"
 

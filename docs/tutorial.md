@@ -79,7 +79,7 @@ These must already exist before you start:
 - [ ] **Transit Gateway** (`tgw-de`) connecting VPC and VMware on-premises
 - [ ] **VMware environment** with NSX-T, accessible from the Transit Gateway
 - [ ] **VPN access** to VPC (for SSH to VSIs)
-- [ ] **Network segments available**: 192.168.10.0/24 (workload), 192.168.2.0/24 (transport), 10.20.0.0/24 (VPC transit)
+- [ ] **Network segments available**: 192.168.10.0/24 (workload), 192.168.2.0/24 (transport), 192.168.20.0/24 (VPC transit)
 
 ### Configuration
 
@@ -134,7 +134,7 @@ bash scripts/build/02-setup-vmware.sh
 ```
 [PASS]  T1 gateway created: l2ext-t1
 [PASS]  Segment created: l2ext-192-168-10-0
-[PASS]  Segment created: l2ext-mgmt
+[PASS]  Segment created: l2ext-transport
 [PASS]  MAC learning + unknown unicast flooding enabled on l2ext-192-168-10-0
 [PASS]  VM 'vm-a' deployed and powered on
 [PASS]  VM 'vm-b' deployed and powered on
@@ -160,7 +160,7 @@ All three VMs should show `poweredOn`.
 
 ### Step 3: VPC and Subnets
 
-**What this does:** Creates the VPC (`l2ext-vpc`), Subnet A (192.168.10.0/24 for workload), Subnet B (10.20.0.0/24 for transit), and uploads the SSH key to IBM Cloud.
+**What this does:** Creates the VPC (`l2ext-vpc`), Subnet A (192.168.10.0/24 for workload), Subnet B (192.168.20.0/24 for transit), and uploads the SSH key to IBM Cloud.
 
 ```bash
 bash scripts/build/03-vpc-provision.sh
@@ -188,7 +188,7 @@ ibmcloud is subnets | grep l2ext-subnet
 
 ### Step 3a: Transit Gateway Connection
 
-**What this does:** Adds the VPC to the existing Transit Gateway (`tgw-de`) with prefix filters. A deny-by-default filter with an explicit permit for Subnet B (10.20.0.0/24) ensures only the transit subnet is advertised — not the overlapping workload subnet.
+**What this does:** Adds the VPC to the existing Transit Gateway (`tgw-de`) with prefix filters. A deny-by-default filter with an explicit permit for Subnet B (192.168.20.0/24) ensures only the transit subnet is advertised — not the overlapping workload subnet.
 
 ```bash
 bash scripts/build/03a-tgw-connection.sh
@@ -197,7 +197,7 @@ bash scripts/build/03a-tgw-connection.sh
 **Expected output:**
 ```
 [INFO]  TGW connection created
-[INFO]  Prefix filter added: permit 10.20.0.0/24
+[INFO]  Prefix filter added: permit 192.168.20.0/24
 ```
 
 **Verify:**
@@ -222,14 +222,14 @@ bash scripts/build/04-l2vpn-vsi-provision.sh
 [INFO]  Instance created: 02b7_...
 [INFO]  Instance 02b7_... is running
 [INFO]  L2 VPN VSI provisioning complete
-[INFO]    IP: 10.20.0.4
+[INFO]    IP: 192.168.20.4
 [INFO]    IP spoofing: enabled
 ```
 
 **Verify:**
 ```bash
 # SSH to the VSI (via VPN)
-ssh -i state/l2ext_key ubuntu@10.20.0.4 "hostname"
+ssh -i state/l2ext_key ubuntu@192.168.20.4 "hostname"
 ```
 Should return the VSI hostname. If SSH times out, check your VPN connection.
 
@@ -303,7 +303,7 @@ bash scripts/build/07-custom-routes.sh
 [INFO]  Subnet A now uses routing table ...
 [INFO]  Egress route created: ...
 [INFO]  Routes on Subnet A routing table:
-  egress-via-l2vpn: 0.0.0.0/0 → 10.20.0.4
+  egress-via-l2vpn: 0.0.0.0/0 → 192.168.20.4
 ```
 
 **Verify:**
@@ -314,7 +314,7 @@ ibmcloud is subnet l2ext-subnet-a --output json | jq -r '.routing_table.name'
 # Check the egress route exists
 ibmcloud is vpc-routing-table-routes l2ext-vpc l2ext-egress-rt --output json | jq -r '.[] | "\(.name): \(.destination) → \(.next_hop.address)"'
 ```
-The subnet should show routing table `l2ext-egress-rt`, and the route should show `l2ext-egress-via-l2vpn: 0.0.0.0/0 → 10.20.0.4`.
+The subnet should show routing table `l2ext-egress-rt`, and the route should show `l2ext-egress-via-l2vpn: 0.0.0.0/0 → 192.168.20.4`.
 
 **If it fails:** Check that `L2VPN_PRIVATE_IP` is set in `state/resources.env` (from step 04). If the L2 VPN VSI was recreated with a different IP, re-run this script to update the route's next hop.
 
@@ -375,7 +375,7 @@ bash scripts/build/09-configure-l2vpn-vsi.sh
 [PASS]  Route daemon running — 2 /32 routes active
 [PASS]  TEE+DROP configured: 3 TEE rules on <secondary-iface>
 [INFO]  L2 VPN VSI configuration complete
-[INFO]    WireGuard: 10.20.0.4 → 192.168.2.12 (port 51820)
+[INFO]    WireGuard: 192.168.20.4 → 192.168.2.12 (port 51820)
 [INFO]    VXLAN: 172.16.255.1 → 172.16.255.2 (VNI 100, MTU 8800, over WireGuard)
 [INFO]  VPC WireGuard public key (needed for script 10):
 [INFO]    c5upoyGN...
@@ -384,13 +384,13 @@ bash scripts/build/09-configure-l2vpn-vsi.sh
 **Verify:**
 ```bash
 # Check bridge is up
-ssh -i state/l2ext_key ubuntu@10.20.0.4 "sudo bridge link show"
+ssh -i state/l2ext_key ubuntu@192.168.20.4 "sudo bridge link show"
 
 # Check route daemon
-ssh -i state/l2ext_key ubuntu@10.20.0.4 "sudo systemctl status l2vpn-route-daemon"
+ssh -i state/l2ext_key ubuntu@192.168.20.4 "sudo systemctl status l2vpn-route-daemon"
 
 # Check /32 routes exist
-ssh -i state/l2ext_key ubuntu@10.20.0.4 "ip route show | grep '/32 via'"
+ssh -i state/l2ext_key ubuntu@192.168.20.4 "ip route show | grep '/32 via'"
 ```
 
 **If it fails:**
@@ -422,16 +422,16 @@ bash scripts/build/10-configure-vmware-tunnel.sh
 **Verify:**
 ```bash
 # Ping across the WireGuard tunnel (from VPC VSI)
-ssh -i state/l2ext_key ubuntu@10.20.0.4 "ping -c 3 172.16.255.2"
+ssh -i state/l2ext_key ubuntu@192.168.20.4 "ping -c 3 172.16.255.2"
 
 # Ping a VMware VM across the full bridge (from L2 VPN VSI)
-ssh -i state/l2ext_key ubuntu@10.20.0.4 "ping -c 3 192.168.10.50"
+ssh -i state/l2ext_key ubuntu@192.168.20.4 "ping -c 3 192.168.10.50"
 ```
 
 Both should show 0% packet loss. If the WireGuard ping fails but the tunnel was UP, check that the Transit Gateway is routing 192.168.2.0/24 correctly.
 
 **If it fails:**
-- **SSH to VMware fails:** The script connects via jump host (`-J ubuntu@10.20.0.4`). Make sure the WireGuard tunnel from step 09 is up and 192.168.2.12 is reachable from the L2 VPN VSI.
+- **SSH to VMware fails:** The script connects via jump host (`-J ubuntu@192.168.20.4`). Make sure the WireGuard tunnel from step 09 is up and 192.168.2.12 is reachable from the L2 VPN VSI.
 - **WireGuard tunnel not UP:** Check that security group allows UDP 51820 inbound (step 06). Verify the VMware host firewall isn't blocking it.
 - **Bridge ping fails:** WireGuard may be up but VXLAN is misconfigured. Check `bridge fdb show dev vxlan0` on both sides.
 
@@ -515,10 +515,10 @@ If you only want to tear down part of the environment:
 **Tear down tunnel only (keep VPC resources):**
 ```bash
 # Remove bridge and WireGuard on VPC side
-ssh -i state/l2ext_key ubuntu@10.20.0.4 "sudo systemctl stop l2vpn-route-daemon; sudo ip link del br0; sudo ip link del wg0"
+ssh -i state/l2ext_key ubuntu@192.168.20.4 "sudo systemctl stop l2vpn-route-daemon; sudo ip link del br0; sudo ip link del wg0"
 
 # Remove bridge and WireGuard on VMware side (via jump host)
-ssh -i state/l2ext_key -J ubuntu@10.20.0.4 ubuntu@192.168.2.12 "sudo ip link del br0; sudo ip link del wg0"
+ssh -i state/l2ext_key -J ubuntu@192.168.20.4 ubuntu@192.168.2.12 "sudo ip link del br0; sudo ip link del wg0"
 ```
 Then re-run scripts 09 and 10 to rebuild.
 
@@ -566,16 +566,16 @@ bash scripts/build/10-configure-vmware-tunnel.sh
 
 **Route daemon stopped:**
 ```bash
-ssh -i state/l2ext_key ubuntu@10.20.0.4 "sudo systemctl restart l2vpn-route-daemon"
+ssh -i state/l2ext_key ubuntu@192.168.20.4 "sudo systemctl restart l2vpn-route-daemon"
 # Check logs
-ssh -i state/l2ext_key ubuntu@10.20.0.4 "sudo journalctl -u l2vpn-route-daemon --no-pager -n 20"
+ssh -i state/l2ext_key ubuntu@192.168.20.4 "sudo journalctl -u l2vpn-route-daemon --no-pager -n 20"
 ```
 
 **New VSI on Subnet A doesn't have a /32 route:**
 
 The route daemon polls every 60 seconds. Wait one minute, then check:
 ```bash
-ssh -i state/l2ext_key ubuntu@10.20.0.4 "ip route show | grep '/32 via'"
+ssh -i state/l2ext_key ubuntu@192.168.20.4 "ip route show | grep '/32 via'"
 ```
 If the route still doesn't appear, check the daemon logs for API errors.
 
@@ -584,6 +584,6 @@ If the route still doesn't appear, check the daemon logs for API errors.
 This usually means the Transit Gateway routing is broken. Check:
 ```bash
 # From L2 VPN VSI
-ssh -i state/l2ext_key ubuntu@10.20.0.4 "ping -c 3 192.168.2.12"
+ssh -i state/l2ext_key ubuntu@192.168.20.4 "ping -c 3 192.168.2.12"
 ```
 If this fails, the issue is at the TGW/VMware layer, not the tunnel. Check TGW prefix filters and VMware transport segment routing.

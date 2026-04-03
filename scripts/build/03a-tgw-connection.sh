@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Add VPC to Transit Gateway with prefix filters
 #
-# The TGW connection allows VPC Subnet B (10.20.0.0/24) to reach VMware
-# via the existing TGW. A deny-by-default prefix filter with an explicit
-# permit for 10.20.0.0/24 prevents the overlapping 192.168.10.0/24 from
-# conflicting with VMware's route.
+# The TGW connection allows VPC Subnet B to reach VMware via the existing TGW.
+# A deny-by-default prefix filter with an explicit permit for SUBNET_B_CIDR
+# prevents the overlapping 192.168.10.0/24 from conflicting with VMware's route.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../lib/common.sh"
@@ -53,18 +52,18 @@ fi
 log_info "Setting prefix filter default to deny"
 ibmcloud tg connection-update "$TGW_ID" "$CONN_ID" --default-prefix-filter deny 2>/dev/null || true
 
-# Add permit for 10.20.0.0/24 (transit subnet only)
+# Add permit for Subnet B (transit subnet only)
 EXISTING_FILTER=$(ibmcloud tg prefix-filters "$TGW_ID" "$CONN_ID" --output json 2>/dev/null | \
-  jq -r '.[] | select(.prefix=="10.20.0.0/24" and .action=="permit") | .id' 2>/dev/null)
+  jq -r ".[] | select(.prefix==\"${SUBNET_B_CIDR}\" and .action==\"permit\") | .id" 2>/dev/null)
 
 if [[ -n "$EXISTING_FILTER" ]]; then
-  log_info "Prefix filter for 10.20.0.0/24 already exists"
+  log_info "Prefix filter for ${SUBNET_B_CIDR} already exists"
 else
-  log_info "Adding prefix filter: permit 10.20.0.0/24"
-  ibmcloud tg prefix-filter-create "$TGW_ID" "$CONN_ID" --action permit --prefix "10.20.0.0/24" 2>/dev/null
+  log_info "Adding prefix filter: permit ${SUBNET_B_CIDR}"
+  ibmcloud tg prefix-filter-create "$TGW_ID" "$CONN_ID" --action permit --prefix "${SUBNET_B_CIDR}" 2>/dev/null
 fi
 
 log_pass "TGW connection configured"
 log_info "  Connection: ${VPC_NAME} → ${TGW_NAME}"
 log_info "  Default filter: deny"
-log_info "  Permit: 10.20.0.0/24"
+log_info "  Permit: ${SUBNET_B_CIDR}"
