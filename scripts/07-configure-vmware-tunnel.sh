@@ -2,7 +2,7 @@
 # Configure VMware L2 VPN Host: WireGuard tunnel + VXLAN over WireGuard + Linux bridge
 #
 # L2 VPN Host has two NICs:
-#   ens192: management segment (192.168.2.12) — WireGuard outer transport
+#   ens192: transport segment (192.168.2.12) — carries WireGuard-encrypted VXLAN via TGW
 #   ens224: workload segment (192.168.10.0/24) — bridged with vxlan0
 #
 # Architecture:

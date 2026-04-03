@@ -83,14 +83,14 @@ This document uses networking terms that may not be familiar to all readers. Thi
 | **Security group** | A stateful firewall attached to a VNI. Rules allow/deny traffic by protocol, port, and source/destination. Inbound rules control what can reach the VSI; outbound rules control what can leave. |
 | **Floating IP** | A public IP address that can be associated with a VSI's VNI. Provides inbound access from the internet via DNAT (destination NAT). |
 | **Reserved IP** | An IP address on a subnet that is explicitly assigned to a VNI via the VPC API. The fabric uses reserved IPs to populate its proxy-ARP binding table. |
-| **Transit Gateway (TGW)** | An IBM Cloud service that connects VPCs, classic infrastructure, and on-premises networks. In this project, the TGW provides private IP connectivity between VPC Subnet B and the VMware management segment. |
+| **Transit Gateway (TGW)** | An IBM Cloud service that connects VPCs, classic infrastructure, and on-premises networks. In this project, the TGW provides private IP connectivity between VPC Subnet B and the VMware transport segment. |
 
 ### VMware / NSX Terms
 
 | Term | Meaning |
 |------|---------|
 | **NSX** | VMware's software-defined networking platform. Manages virtual switches, routers, segments, and firewall rules for VMs running on vSphere. |
-| **NSX segment** | A virtual network in NSX, equivalent to a VLAN or VPC subnet. VMs connect to segments. This project uses two segments: a workload segment (192.168.10.0/24) and a management segment (192.168.2.0/24). |
+| **NSX segment** | A virtual network in NSX, equivalent to a VLAN or VPC subnet. VMs connect to segments. This project uses two segments: a workload segment (192.168.10.0/24) and a transport segment (192.168.2.0/24) that carries WireGuard tunnel traffic. |
 | **T0 / T1 gateway** | NSX's tiered routing model. A T0 (Tier-0) gateway connects to the physical network (north-south). A T1 (Tier-1) gateway connects segments within the NSX environment (east-west) and uplinks to a T0. |
 | **MAC discovery profile** | An NSX segment setting that enables MAC learning and unknown unicast flooding. Required on the workload segment so NSX forwards frames with VPC-originated MACs that NSX hasn't seen before. |
 | **OVA (Open Virtualization Appliance)** | A packaged VM image format. Used to deploy the L2 VPN Host on VMware. |
@@ -107,7 +107,7 @@ This guide covers how to simulate an HCX-style L2 extension between VMware on-pr
 - A **Linux VM on VMware** acting as the on-premises VXLAN bridge endpoint (L2 VPN Host)
 - A **WireGuard tunnel** encrypting the transport — required because VPC fabric blocks unencrypted VXLAN unicast IP payloads
 - A **VXLAN tunnel** (VNI 100, UDP 4789) running inside WireGuard (172.16.255.1 ↔ 172.16.255.2)
-- **Dual-NIC L2 VPN Host**: ens192 on management segment (192.168.2.12, WireGuard outer transport), ens224 on workload segment (192.168.10.0/24, bridged with vxlan0)
+- **Dual-NIC L2 VPN Host**: ens192 on transport segment (192.168.2.12, carries WireGuard-encrypted VXLAN traffic via TGW), ens224 on workload segment (192.168.10.0/24, bridged with vxlan0)
 - **Linux bridges** (br0) on both sides bridging vxlan0 with local NIC — bridge MAC must match the physical NIC MAC (VNI MAC on VPC, ens224 MAC on VMware)
 - **NSX MAC discovery profile** with `mac_learning_enabled` + `unknown_unicast_flooding_enabled` on the workload segment — required so NSX forwards frames with unknown (VPC) MACs
 - **ARP suppression** (neigh_suppress) to prevent broadcast flooding at scale
@@ -349,7 +349,7 @@ The VPC connection denies all prefixes by default, then permits only Subnet B (1
 - The TGW sees 10.20.0.0/24 from VPC — the VXLAN tunnel underlay routes correctly
 - All L2 forwarding between the overlapping subnets is handled by the VXLAN bridge, not TGW routing
 
-The WireGuard outer transport uses 192.168.2.12 (management segment on ens224) as the VMware endpoint — this avoids the overlapping 192.168.10.0/24 prefix. The management segment (192.168.2.0/24) is on a dedicated distributed-only T1 (`l2ext-t1`) and is advertised via the TGW, reachable from VPC Subnet B. VXLAN runs inside WireGuard using tunnel IPs (172.16.255.1 ↔ 172.16.255.2), not directly over the underlay.
+The WireGuard outer transport uses 192.168.2.12 (transport segment on ens192) as the VMware endpoint — this avoids the overlapping 192.168.10.0/24 prefix. The transport segment (192.168.2.0/24) is on a dedicated distributed-only T1 (`l2ext-t1`) and is advertised via the TGW, reachable from VPC Subnet B. VXLAN runs inside WireGuard using tunnel IPs (172.16.255.1 ↔ 172.16.255.2), not directly over the underlay.
 
 ---
 
@@ -363,7 +363,7 @@ Subnet A  192.168.10.0/24                    Workload Segment  192.168.10.0/24
   test-vsi-2  192.168.10.5 (VPC-assigned)       VM-B  192.168.10.60
   Egress CR 0.0.0.0/0 → L2 VPN VSI
                                              L2 VPN Host (Ubuntu, 2 NICs)
-Subnet B  10.20.0.0/24 (transit)               ens192: 192.168.2.12 (mgmt) │
+Subnet B  10.20.0.0/24 (transit)               ens192: 192.168.2.12 (transport) │
   L2 VPN VSI                                   ens224: workload segment ──┐
   ens3 (10.20.0.x) ─┐                                                    br0
                      br0 (neigh_suppress)                           vxlan0 ─┘
@@ -375,7 +375,7 @@ Subnet B  10.20.0.0/24 (transit)               ens192: 192.168.2.12 (mgmt) │
          10.20.0.x ──────── TGW ──────── 192.168.2.12
                           (port 51820)
 
-Management segment 192.168.2.0/24 — non-overlapping, routes via TGW
+Transport segment 192.168.2.0/24 — carries WireGuard tunnel, non-overlapping, routes via TGW
 NSX MAC discovery profile required on workload segment (mac_learning + unknown_unicast_flooding)
 ```
 

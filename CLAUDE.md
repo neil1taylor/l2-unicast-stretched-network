@@ -33,7 +33,7 @@ VPC Subnet B (10.20.0.0/24)             VMware (192.168.10.0/24)
 - **VXLAN** runs over WireGuard IPs (172.16.255.1 ↔ 172.16.255.2), not directly over the underlay
 - **Bridge MAC** must match the physical NIC MAC: VNI MAC on VPC, ens224 MAC on VMware — otherwise the respective fabric (VPC/NSX) drops frames
 - **NSX MAC discovery profile** with `mac_learning_enabled` + `unknown_unicast_flooding_enabled` on the workload segment — required so NSX forwards frames with unknown (VPC) MACs
-- **Management segment** (192.168.2.0/24) on a dedicated distributed-only T1 (`l2ext-t1`) for WireGuard outer transport — separate from the overlapping workload segment
+- **Transport segment** (192.168.2.0/24) on a dedicated distributed-only T1 (`l2ext-t1`) — carries WireGuard-encrypted VXLAN traffic via TGW, separate from the overlapping workload segment
 - **IP spoofing** enabled on VPC L2 VPN VSI VNI — required for forwarding bridged frames
 
 ### Network Details
@@ -41,7 +41,7 @@ VPC Subnet B (10.20.0.0/24)             VMware (192.168.10.0/24)
 - VPC Subnet A: 192.168.10.0/24 (workload VSIs)
 - VPC Subnet B: 10.20.0.0/24 (transit, hosts L2 VPN VSI)
 - VMware workload segment: 192.168.10.0/24 (overlapping with Subnet A by design)
-- VMware management segment: 192.168.2.0/24 (WireGuard transport, non-overlapping)
+- VMware transport segment: 192.168.2.0/24 (carries WireGuard tunnel via TGW, non-overlapping)
 - WireGuard tunnel: 172.16.255.1/30 (VPC) ↔ 172.16.255.2/30 (VMware), port 51820
 - VXLAN: VNI 100, port 4789, MTU 1350 (over WireGuard)
 
