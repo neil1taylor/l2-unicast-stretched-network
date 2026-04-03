@@ -225,6 +225,107 @@ SYSCTL
 RULE_COUNT=$(run_on_vsi "$L2VPN_PRIVATE_IP" "iptables -t mangle -L PREROUTING -n 2>/dev/null | grep -c TEE" || echo "0")
 log_pass "TEE+DROP configured: ${RULE_COUNT} TEE rules on ${SECONDARY_IFACE}"
 
+# ── Step 5: Persistence — systemd bridge service + cloud-init disable ──
+# The bridge setup script is already at /usr/local/bin/setup-vxlan-bridge.sh (Step 2).
+# Deploy the systemd unit so it runs on boot, and save the WireGuard peer config
+# so setup-vxlan-bridge.sh can restore the full stack after reboot.
+
+log_info "Deploying bridge systemd service for persistence"
+
+# Save WireGuard peer config for persistence
+run_on_vsi "$L2VPN_PRIVATE_IP" "
+  mkdir -p /etc/l2ext
+  WG_PEER_PUBKEY=\$(wg show wg0 peers)
+  WG_PEER_ENDPOINT=\$(wg show wg0 endpoints | awk '{print \$2}')
+  WG_PEER_ALLOWED=\$(wg show wg0 allowed-ips | awk '{print \$2}')
+  cat > /etc/l2ext/l2ext.conf <<CONF
+IFACE=${VSI_IFACE}
+WG_PORT=${WG_PORT}
+WG_LOCAL_IP=${WG_VPC_IP}
+WG_REMOTE_IP_PLAIN=${WG_VMW_IP_PLAIN}
+WG_LOCAL_IP_PLAIN=${WG_VPC_IP_PLAIN}
+WG_MTU=${WG_MTU}
+WG_PEER_PUBKEY=\${WG_PEER_PUBKEY}
+WG_PEER_ENDPOINT=\${WG_PEER_ENDPOINT}
+WG_PEER_ALLOWED=\${WG_PEER_ALLOWED}
+VXLAN_VNI=${VXLAN_VNI}
+VXLAN_PORT=${VXLAN_PORT}
+VXLAN_MTU=${VXLAN_MTU}
+UNDERLAY_MTU=${UNDERLAY_MTU}
+BRIDGE_IP=${L2VPN_PRIVATE_IP}/24
+BRIDGE_OVERLAY_IP=192.168.10.254/24
+GATEWAY=${GATEWAY}
+CONF
+"
+
+# Update setup-vxlan-bridge.sh to be a full persistent script (WG + VXLAN + bridge)
+run_on_vsi "$L2VPN_PRIVATE_IP" "
+  cat > /usr/local/bin/setup-vxlan-bridge.sh <<'BRIDGESCRIPT'
+#!/bin/bash
+set -e
+source /etc/l2ext/l2ext.conf
+
+VNI_MAC=\$(cat /sys/class/net/\$IFACE/address)
+
+sysctl -w net.ipv4.ip_forward=1
+sysctl -w net.ipv4.conf.all.send_redirects=0
+
+# Clean up
+ip link del vxlan0 2>/dev/null || true
+ip link set br0 down 2>/dev/null || true
+ip link del br0 2>/dev/null || true
+ip link del wg0 2>/dev/null || true
+
+# WireGuard
+ip link add wg0 type wireguard
+wg set wg0 listen-port \$WG_PORT private-key /etc/wireguard/private.key
+ip addr add \$WG_LOCAL_IP dev wg0
+ip link set wg0 mtu \$WG_MTU
+ip link set wg0 up
+wg set wg0 peer \$WG_PEER_PUBKEY endpoint \$WG_PEER_ENDPOINT \
+  allowed-ips \$WG_PEER_ALLOWED persistent-keepalive 25
+
+# VXLAN over WireGuard
+ip link add vxlan0 type vxlan id \$VXLAN_VNI remote \$WG_REMOTE_IP_PLAIN local \$WG_LOCAL_IP_PLAIN dstport \$VXLAN_PORT
+ip link set vxlan0 mtu \$VXLAN_MTU
+
+# Bridge
+ip link set \$IFACE mtu \$UNDERLAY_MTU
+ip link add br0 type bridge
+ip link set br0 address \$VNI_MAC
+ip link set br0 mtu \$UNDERLAY_MTU
+ip link set vxlan0 master br0
+ip link set \$IFACE master br0
+bridge link set dev vxlan0 neigh_suppress on
+ip link set vxlan0 up
+ip link set br0 up
+
+ip addr flush dev \$IFACE
+ip addr add \$BRIDGE_IP dev br0
+ip route add default via \$GATEWAY dev br0 2>/dev/null || true
+ip addr add \$BRIDGE_OVERLAY_IP dev br0 2>/dev/null || true
+sysctl -w net.ipv4.conf.br0.send_redirects=0
+
+echo \"L2 extension bridge setup complete at \$(date)\"
+BRIDGESCRIPT
+  chmod +x /usr/local/bin/setup-vxlan-bridge.sh
+"
+
+# Deploy systemd unit
+scp_to_vsi "$L2VPN_PRIVATE_IP" "${SCRIPT_DIR}/l2vpn-vsi-bridge.service" "/tmp/l2vpn-vsi-bridge.service"
+run_on_vsi "$L2VPN_PRIVATE_IP" "
+  mv /tmp/l2vpn-vsi-bridge.service /etc/systemd/system/l2vpn-vsi-bridge.service
+  systemctl daemon-reload
+  systemctl enable l2vpn-vsi-bridge.service
+"
+log_pass "Bridge systemd service enabled"
+
+# Disable cloud-init network config (prevents ens3 IP restoration on reboot)
+run_on_vsi "$L2VPN_PRIVATE_IP" "
+  echo 'network: {config: disabled}' > /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
+"
+log_info "Cloud-init network config disabled"
+
 log_info "L2 VPN VSI configuration complete"
 log_info "  WireGuard: ${L2VPN_PRIVATE_IP} → ${VMWARE_L2VPN_HOST_IP} (port ${WG_PORT})"
 log_info "  VXLAN: ${WG_VPC_IP_PLAIN} → ${WG_VMW_IP_PLAIN} (VNI ${VXLAN_VNI}, over WireGuard)"

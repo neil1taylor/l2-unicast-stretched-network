@@ -33,6 +33,17 @@ fi
 VMW_HOST="${VMWARE_L2VPN_HOST_IP}"
 SSH_USER="${VMWARE_SSH_USER:-ubuntu}"
 
+# govc environment for VMware VM guest operations (static ARP on vm-a, vm-b)
+if command -v govc &>/dev/null; then
+  export GOVC_URL="https://${vCenter_IP_address}"
+  export GOVC_USERNAME="${vCenter_username}"
+  export GOVC_PASSWORD="${vCenter_password}"
+  export GOVC_INSECURE=1
+  export GOVC_DATACENTER=""
+  GOVC_DATACENTER=$(govc ls / 2>/dev/null | head -1 | sed 's|/||')
+  export GOVC_DATACENTER
+fi
+
 # SSH to VMware via L2 VPN VSI — Mac can't reach 192.168.2.0/24 directly,
 # must go through VPC (which routes via TGW to VMware management segment)
 run_on_vmware() {

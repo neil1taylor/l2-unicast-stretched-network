@@ -219,12 +219,13 @@ hostname: ${vm_name}
 users:
   - name: root
     lock_passwd: false
-    hashed_passwd: '\$6\$rounds=4096\$saltsalt\$hashed'
+    plain_text_passwd: 'Passw0rd!'
     ssh_authorized_keys:
       - $(cat "${STATE_DIR}/l2ext_key.pub" 2>/dev/null || echo "ssh-ed25519 PLACEHOLDER")
   - name: ubuntu
     sudo: ALL=(ALL) NOPASSWD:ALL
     lock_passwd: false
+    plain_text_passwd: 'Passw0rd!'
     ssh_authorized_keys:
       - $(cat "${STATE_DIR}/l2ext_key.pub" 2>/dev/null || echo "ssh-ed25519 PLACEHOLDER")
 write_files:
@@ -302,12 +303,13 @@ hostname: ${vm_name}
 users:
   - name: root
     lock_passwd: false
-    hashed_passwd: '\$6\$rounds=4096\$saltsalt\$hashed'
+    plain_text_passwd: 'Passw0rd!'
     ssh_authorized_keys:
       - $(cat "${STATE_DIR}/l2ext_key.pub" 2>/dev/null || echo "ssh-ed25519 PLACEHOLDER")
   - name: ubuntu
     sudo: ALL=(ALL) NOPASSWD:ALL
     lock_passwd: false
+    plain_text_passwd: 'Passw0rd!'
     ssh_authorized_keys:
       - $(cat "${STATE_DIR}/l2ext_key.pub" 2>/dev/null || echo "ssh-ed25519 PLACEHOLDER")
 write_files:
@@ -319,7 +321,9 @@ write_files:
           ens192:
             addresses:
               - ${mgmt_ip}/24
-            gateway4: 192.168.2.1
+            routes:
+              - to: 10.20.0.0/24
+                via: 192.168.2.1
             nameservers:
               addresses: [8.8.8.8]
           ens224:
