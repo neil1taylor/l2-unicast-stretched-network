@@ -5,6 +5,8 @@
 ic_login() {
   log_info "Logging into IBM Cloud (region: $REGION)"
   ibmcloud login --apikey "$IC_API_KEY" -r "$REGION" -g "$RESOURCE_GROUP" -q
+  # Re-target region — ibmcloud is plugin sometimes loses it after login
+  ibmcloud target -r "$REGION" -q 2>/dev/null || true
   log_info "Logged in successfully"
 }
 

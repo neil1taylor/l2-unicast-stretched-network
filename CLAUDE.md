@@ -56,6 +56,7 @@ bash scripts/build/02-setup-vmware.sh
 # 2. Generate SSH key and provision VPC
 bash scripts/build/01-generate-ssh-key.sh
 bash scripts/build/03-vpc-provision.sh
+bash scripts/build/03a-tgw-connection.sh
 bash scripts/build/04-l2vpn-vsi-provision.sh
 bash scripts/build/05-trusted-profile.sh
 bash scripts/build/06-security-groups.sh

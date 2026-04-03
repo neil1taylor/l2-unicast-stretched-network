@@ -9,6 +9,7 @@ init
 # Login without resource group first (it may not exist yet)
 log_info "Logging into IBM Cloud (region: $REGION)"
 ibmcloud login --apikey "$IC_API_KEY" -r "$REGION" -q
+ibmcloud target -r "$REGION" -q 2>/dev/null || true
 
 # Ensure resource group exists
 RG_EXISTS=$(ibmcloud resource groups --output json 2>/dev/null | jq -r ".[] | select(.name==\"$RESOURCE_GROUP\") | .id")
