@@ -6,8 +6,8 @@
 #   ens224: workload segment (192.168.10.0/24) — bridged with vxlan0
 #
 # Architecture:
-#   ens224 (workload, 192.168.10.5) ──┐
-#                                      ├── br0 (carries 192.168.10.5/24)
+#   ens224 (workload, 192.168.10.253) ──┐
+#                                       ├── br0 (carries 192.168.10.253/24)
 #   vxlan0 (172.16.255.2→.1) ─────────┘
 #     └── over wg0 (192.168.2.12 → 10.20.0.4, encrypted UDP via TGW)
 #
@@ -99,7 +99,7 @@ save_state "VMW_WG_PUBKEY" "$VMW_PUBKEY"
 
 run_on_vsi "$L2VPN_PRIVATE_IP" "
   wg set wg0 peer ${VMW_PUBKEY} endpoint ${VMWARE_L2VPN_HOST_IP}:${WG_PORT} \
-    allowed-ips ${WG_VMW_IP_PLAIN}/32,192.168.10.0/24 \
+    allowed-ips ${WG_VMW_IP_PLAIN}/32,192.168.10.0/24,10.20.0.0/24 \
     persistent-keepalive 25
 "
 
@@ -145,7 +145,7 @@ ip link set vxlan0 up
 ip link set br0 up
 
 ip addr flush dev \$IFACE
-ip addr add 192.168.10.5/24 dev br0
+ip addr add 192.168.10.253/24 dev br0
 ip route add default via 192.168.10.1 dev br0 2>/dev/null || true
 REMOTE
 
