@@ -12,7 +12,7 @@ ic_login
 IMAGE_ID=$(ic_get_image_id "$L2VPN_IMAGE_NAME")
 
 # Create test-vsi-1
-TEST_VSI_1_ID=$(ic_ensure_instance "$TEST_VSI_1_NAME" "$VPC_ID" "$ZONE" "$L2VPN_PROFILE" "$SUBNET_A_ID" "$IMAGE_ID" "$SSH_KEY_ID")
+TEST_VSI_1_ID=$(ic_ensure_instance "$TEST_VSI_1_NAME" "$VPC_ID" "$ZONE" "$L2VPN_PROFILE" "$SUBNET_A_ID" "$IMAGE_ID" "$SSH_KEY_ID" "$SG_ID")
 save_state "TEST_VSI_1_ID" "$TEST_VSI_1_ID"
 ic_wait_running "$TEST_VSI_1_ID"
 
@@ -20,7 +20,7 @@ TEST_VSI_1_IP=$(ic_get_private_ip "$TEST_VSI_1_ID")
 save_state "TEST_VSI_1_IP" "$TEST_VSI_1_IP"
 
 # Create test-vsi-2
-TEST_VSI_2_ID=$(ic_ensure_instance "$TEST_VSI_2_NAME" "$VPC_ID" "$ZONE" "$L2VPN_PROFILE" "$SUBNET_A_ID" "$IMAGE_ID" "$SSH_KEY_ID")
+TEST_VSI_2_ID=$(ic_ensure_instance "$TEST_VSI_2_NAME" "$VPC_ID" "$ZONE" "$L2VPN_PROFILE" "$SUBNET_A_ID" "$IMAGE_ID" "$SSH_KEY_ID" "$SG_ID")
 save_state "TEST_VSI_2_ID" "$TEST_VSI_2_ID"
 ic_wait_running "$TEST_VSI_2_ID"
 

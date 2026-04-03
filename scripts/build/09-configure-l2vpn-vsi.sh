@@ -17,7 +17,7 @@ source "${SCRIPT_DIR}/../../lib/ssh.sh"
 init
 
 if [[ -z "${VMWARE_L2VPN_HOST_IP:-}" ]]; then
-  log_error "VMWARE_L2VPN_HOST_IP not set in config/vpc.conf"
+  log_error "VMWARE_L2VPN_HOST_IP not set in scripts/build/00-vpc.conf"
   exit 1
 fi
 

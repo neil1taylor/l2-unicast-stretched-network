@@ -23,7 +23,7 @@ require_subnet_a_ssh "$TEST_VSI_1_IP" "test-vsi-1"
 # Validate required config
 for var in VMWARE_VM_A_NAME VMWARE_VM_A_IP VMWARE_VM_B_IP VMWARE_L2VPN_HOST_IP; do
   if [[ -z "${!var:-}" ]]; then
-    log_error "$var not set in config/vpc.conf"
+    log_error "$var not set in scripts/build/00-vpc.conf"
     exit 1
   fi
 done

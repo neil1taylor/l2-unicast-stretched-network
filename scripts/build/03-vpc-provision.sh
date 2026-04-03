@@ -6,20 +6,7 @@ source "${SCRIPT_DIR}/../../lib/common.sh"
 source "${SCRIPT_DIR}/../../lib/ibmcloud.sh"
 init
 
-# Login without resource group first (it may not exist yet)
-log_info "Logging into IBM Cloud (region: $REGION)"
-ibmcloud login --apikey "$IC_API_KEY" -r "$REGION" -q
-ibmcloud target -r "$REGION" -q 2>/dev/null || true
-
-# Ensure resource group exists
-RG_EXISTS=$(ibmcloud resource groups --output json 2>/dev/null | jq -r ".[] | select(.name==\"$RESOURCE_GROUP\") | .id")
-if [[ -n "$RG_EXISTS" ]]; then
-  log_info "Resource group '$RESOURCE_GROUP' already exists"
-else
-  log_info "Creating resource group '$RESOURCE_GROUP'"
-  ibmcloud resource group-create "$RESOURCE_GROUP"
-fi
-ibmcloud target -g "$RESOURCE_GROUP" -q
+ic_login
 
 # Create VPC
 VPC_ID=$(ic_ensure_vpc "$VPC_NAME")

@@ -32,11 +32,11 @@ load_env() {
   set +a
 }
 
-# Load config/vpc.conf
+# Load scripts/build/00-vpc.conf
 load_config() {
-  local conf_file="${PROJECT_ROOT}/config/vpc.conf"
+  local conf_file="${PROJECT_ROOT}/scripts/build/00-vpc.conf"
   if [[ ! -f "$conf_file" ]]; then
-    log_error "config/vpc.conf not found at $conf_file"
+    log_error "scripts/build/00-vpc.conf not found at $conf_file"
     exit 1
   fi
   # shellcheck disable=SC1090

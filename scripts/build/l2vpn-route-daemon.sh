@@ -7,7 +7,7 @@
 set -u
 
 CONFIG_FILE="/etc/l2vpn-route-daemon.conf"
-TAG="l2vpn-route-daemon"
+TAG="l2ext-route-daemon"
 API_VERSION="2026-03-31"
 
 # Cached IAM token and expiry (epoch seconds)

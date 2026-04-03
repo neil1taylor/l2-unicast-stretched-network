@@ -12,7 +12,7 @@ ic_login
 IMAGE_ID=$(ic_get_image_id "$L2VPN_IMAGE_NAME")
 
 # Create L2 VPN VSI in Subnet B
-L2VPN_VSI_ID=$(ic_ensure_instance "$L2VPN_VSI_NAME" "$VPC_ID" "$ZONE" "$L2VPN_PROFILE" "$SUBNET_B_ID" "$IMAGE_ID" "$SSH_KEY_ID")
+L2VPN_VSI_ID=$(ic_ensure_instance "$L2VPN_VSI_NAME" "$VPC_ID" "$ZONE" "$L2VPN_PROFILE" "$SUBNET_B_ID" "$IMAGE_ID" "$SSH_KEY_ID" "$SG_ID")
 save_state "L2VPN_VSI_ID" "$L2VPN_VSI_ID"
 
 # Wait for running
@@ -39,7 +39,7 @@ TOKEN=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token'
 
 # Create VNI
 SECONDARY_VNI_ID=$(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces?version=2026-03-31&generation=2" \
-  -H "Authorization: $TOKEN" | jq -r '.virtual_network_interfaces[] | select(.name=="l2vpn-subnet-a-vni") | .id')
+  -H "Authorization: $TOKEN" | jq -r '.virtual_network_interfaces[] | select(.name=="l2ext-subnet-a-vni") | .id')
 
 if [[ -n "$SECONDARY_VNI_ID" ]]; then
   log_info "Secondary VNI already exists: $SECONDARY_VNI_ID"
@@ -48,8 +48,9 @@ else
     -H "Authorization: $TOKEN" \
     -H "Content-Type: application/json" \
     -d "{
-      \"name\": \"l2vpn-subnet-a-vni\",
+      \"name\": \"l2ext-subnet-a-vni\",
       \"subnet\": {\"id\": \"${SUBNET_A_ID}\"},
+      \"security_groups\": [{\"id\": \"${SG_ID}\"}],
       \"allow_ip_spoofing\": true,
       \"enable_infrastructure_nat\": true
     }" | jq -r '.id')
@@ -59,7 +60,7 @@ save_state "SECONDARY_VNI_ID" "$SECONDARY_VNI_ID"
 
 # Attach to VSI
 EXISTING_ATTACH=$(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/instances/${L2VPN_VSI_ID}/network_attachments?version=2026-03-31&generation=2" \
-  -H "Authorization: $TOKEN" | jq -r '.network_attachments[] | select(.name=="subnet-a-attachment") | .id')
+  -H "Authorization: $TOKEN" | jq -r '.network_attachments[] | select(.name=="l2ext-subnet-a-attachment") | .id')
 
 if [[ -n "$EXISTING_ATTACH" ]]; then
   log_info "Secondary NIC already attached: $EXISTING_ATTACH"
@@ -67,13 +68,13 @@ else
   curl -s -X POST "https://${REGION}.iaas.cloud.ibm.com/v1/instances/${L2VPN_VSI_ID}/network_attachments?version=2026-03-31&generation=2" \
     -H "Authorization: $TOKEN" \
     -H "Content-Type: application/json" \
-    -d "{\"name\": \"subnet-a-attachment\", \"virtual_network_interface\": {\"id\": \"${SECONDARY_VNI_ID}\"}}" >/dev/null
+    -d "{\"name\": \"l2ext-subnet-a-attachment\", \"virtual_network_interface\": {\"id\": \"${SECONDARY_VNI_ID}\"}}" >/dev/null
   log_info "Attached secondary NIC to VSI"
   sleep 15
 fi
 
 # Reserve VMware IPs on the VNI — fabric will proxy-ARP for these
-for entry in "vmware-50:${VMWARE_VM_A_IP}" "vmware-60:${VMWARE_VM_B_IP}" "vmware-253:192.168.10.253" "l2vpn-bridge-254:192.168.10.254"; do
+for entry in "l2ext-vmware-50:${VMWARE_VM_A_IP}" "l2ext-vmware-60:${VMWARE_VM_B_IP}" "l2ext-vmware-253:192.168.10.253" "l2ext-bridge-254:192.168.10.254"; do
   rip_name="${entry%%:*}"
   rip_addr="${entry##*:}"
 

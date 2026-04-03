@@ -64,6 +64,35 @@ else
 fi
 
 # ═══════════════════════════════════════════════════
+# Step 1a-ii: Add locale service (edge cluster) to T1
+# ═══════════════════════════════════════════════════
+# The T1 needs a locale service pointing to the workload edge cluster
+# so the T0 SR on the edge can route north-south traffic to the T1's segments.
+# Without this, the T1 is distributed-only and traffic from TGW cannot reach VMs.
+log_info "Ensuring locale service on T1 '$NSX_T1_GATEWAY'"
+T1_LS_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-1s/${NSX_T1_GATEWAY}/locale-services/${NSX_T1_GATEWAY}-SR" 2>/dev/null | jq -r '.id // empty')
+
+if [[ -n "$T1_LS_EXISTS" ]]; then
+  log_info "Locale service '${NSX_T1_GATEWAY}-SR' already exists"
+else
+  # Discover the edge cluster from the T0's locale service
+  EDGE_CLUSTER_PATH=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/locale-services" | \
+    jq -r '.results[0].edge_cluster_path // empty')
+
+  if [[ -z "$EDGE_CLUSTER_PATH" ]]; then
+    log_error "Could not discover edge cluster from T0 locale service"
+    exit 1
+  fi
+
+  log_info "Creating locale service: ${NSX_T1_GATEWAY}-SR (edge cluster: $EDGE_CLUSTER_PATH)"
+  nsx_api PUT "/policy/api/v1/infra/tier-1s/${NSX_T1_GATEWAY}/locale-services/${NSX_T1_GATEWAY}-SR" -d "{
+    \"edge_cluster_path\": \"${EDGE_CLUSTER_PATH}\"
+  }" > /dev/null
+  sleep 3
+  log_pass "Locale service created for $NSX_T1_GATEWAY"
+fi
+
+# ═══════════════════════════════════════════════════
 # Step 1b: Add allow-all gateway firewall on T1
 # ═══════════════════════════════════════════════════
 T1_FW_POLICY="${NSX_T1_GATEWAY}-allow"
@@ -176,10 +205,11 @@ for seg in "$NSX_SEGMENT_MGMT" "$NSX_SEGMENT_WORKLOAD"; do
 done
 
 # ═══════════════════════════════════════════════════
-# Step 2: Download Ubuntu cloud OVA
+# Step 2: Upload OVA as template (once), clone VMs from it
 # ═══════════════════════════════════════════════════
 OVA_URL="https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.ova"
 OVA_FILE="${STATE_DIR}/ubuntu-22.04-cloud.ova"
+TEMPLATE_NAME="ubuntu-2204-template"
 
 if [[ -f "$OVA_FILE" ]]; then
   log_info "Ubuntu OVA already downloaded"
@@ -189,8 +219,22 @@ else
   log_pass "OVA downloaded to $OVA_FILE"
 fi
 
+# Import OVA as a template VM (single upload, all VMs clone from this)
+TEMPLATE_CHECK=$(govc vm.info "$TEMPLATE_NAME" 2>/dev/null)
+if [[ -n "$TEMPLATE_CHECK" ]]; then
+  log_info "Template '$TEMPLATE_NAME' already exists"
+else
+  log_info "Importing OVA as template '$TEMPLATE_NAME' (one-time upload)..."
+  govc import.ova \
+    -name "$TEMPLATE_NAME" \
+    -net "$NSX_SEGMENT_WORKLOAD" \
+    "$OVA_FILE"
+  govc vm.markastemplate "$TEMPLATE_NAME"
+  log_pass "Template '$TEMPLATE_NAME' created"
+fi
+
 # ═══════════════════════════════════════════════════
-# Step 3: Deploy VMs from OVA
+# Step 3: Clone VMs from template
 # ═══════════════════════════════════════════════════
 
 deploy_workload_vm() {
@@ -203,12 +247,13 @@ deploy_workload_vm() {
     return
   fi
 
-  log_info "Deploying workload VM: $vm_name (IP: $vm_ip)"
+  log_info "Cloning workload VM: $vm_name (IP: $vm_ip)"
 
-  govc import.ova \
-    -name "$vm_name" \
+  govc vm.clone \
+    -vm "$TEMPLATE_NAME" \
     -net "$NSX_SEGMENT_WORKLOAD" \
-    "$OVA_FILE"
+    -on=false \
+    "$vm_name"
 
   govc vm.change -vm "$vm_name" -c 2 -m 4096
 
@@ -266,7 +311,7 @@ META
     -e "guestinfo.metadata=${metadata_b64}"
 
   govc vm.power -on "$vm_name"
-  log_pass "VM '$vm_name' deployed and powered on"
+  log_pass "VM '$vm_name' cloned and powered on"
 }
 
 deploy_l2vpn_host() {
@@ -279,13 +324,14 @@ deploy_l2vpn_host() {
     return
   fi
 
-  log_info "Deploying L2 VPN Host: $vm_name (mgmt IP: $mgmt_ip)"
+  log_info "Cloning L2 VPN Host: $vm_name (mgmt IP: $mgmt_ip)"
 
-  # Import OVA with NIC 1 on management segment
-  govc import.ova \
-    -name "$vm_name" \
+  # Clone with NIC 1 on management segment
+  govc vm.clone \
+    -vm "$TEMPLATE_NAME" \
     -net "$NSX_SEGMENT_MGMT" \
-    "$OVA_FILE"
+    -on=false \
+    "$vm_name"
 
   govc vm.change -vm "$vm_name" -c 2 -m 4096
 
@@ -322,6 +368,8 @@ write_files:
             addresses:
               - ${mgmt_ip}/24
             routes:
+              - to: default
+                via: 192.168.2.1
               - to: 10.20.0.0/24
                 via: 192.168.2.1
             nameservers:
@@ -355,7 +403,7 @@ META
     -e "guestinfo.metadata=${metadata_b64}"
 
   govc vm.power -on "$vm_name"
-  log_pass "L2 VPN Host '$vm_name' deployed (mgmt: $NSX_SEGMENT_MGMT, workload: $NSX_SEGMENT_WORKLOAD)"
+  log_pass "L2 VPN Host '$vm_name' cloned (mgmt: $NSX_SEGMENT_MGMT, workload: $NSX_SEGMENT_WORKLOAD)"
 }
 
 # Deploy L2 VPN Host (two NICs: management + workload)
@@ -389,9 +437,9 @@ log_info "  VM-A ($VMWARE_VM_A_IP): $VM_A_MAC"
 log_info "  VM-B ($VMWARE_VM_B_IP): $VM_B_MAC"
 
 # ═══════════════════════════════════════════════════
-# Step 5: Update config/vpc.conf with discovered values
+# Step 5: Update scripts/build/00-vpc.conf with discovered values
 # ═══════════════════════════════════════════════════
-CONF_FILE="${PROJECT_ROOT}/config/vpc.conf"
+CONF_FILE="${PROJECT_ROOT}/scripts/build/00-vpc.conf"
 
 sed -i.bak "s|^VMWARE_L2VPN_HOST_IP=.*|VMWARE_L2VPN_HOST_IP=\"${L2VPN_HOST_IP}\"|" "$CONF_FILE"
 sed -i.bak "s|^VMWARE_VM_A_NAME=.*|VMWARE_VM_A_NAME=\"vm-a\"|" "$CONF_FILE"
@@ -404,7 +452,7 @@ save_state "L2VPN_HOST_VMWARE_IP" "$L2VPN_HOST_IP"
 save_state "VM_A_VMWARE_NAME" "vm-a"
 save_state "VM_B_VMWARE_NAME" "vm-b"
 
-log_info "config/vpc.conf updated with VMware details"
+log_info "scripts/build/00-vpc.conf updated with VMware details"
 
 # ═══════════════════════════════════════════════════
 # Step 6: Configure L2 VPN Host for tunnel duty

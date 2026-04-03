@@ -35,10 +35,10 @@ log_info "Subnet A now uses routing table $ROUTING_TABLE_ID"
 
 # Create egress custom route: 0.0.0.0/0 → L2 VPN VSI private IP
 EXISTING_ROUTE=$(ibmcloud is vpc-routing-table-routes "$VPC_ID" "$ROUTING_TABLE_ID" --output json 2>/dev/null | \
-  jq -r ".[] | select(.name==\"egress-via-l2vpn\") | .id" | head -1)
+  jq -r ".[] | select(.name==\"l2ext-egress-via-l2vpn\") | .id" | head -1)
 
 if [[ -n "$EXISTING_ROUTE" ]]; then
-  log_info "Egress route 'egress-via-l2vpn' already exists: $EXISTING_ROUTE"
+  log_info "Egress route 'l2ext-egress-via-l2vpn' already exists: $EXISTING_ROUTE"
   ROUTE_EGRESS_ID="$EXISTING_ROUTE"
 else
   log_info "Creating egress route: 0.0.0.0/0 → ${L2VPN_PRIVATE_IP}"
@@ -46,7 +46,7 @@ else
     --zone "$ZONE" \
     --destination "0.0.0.0/0" \
     --next-hop "$L2VPN_PRIVATE_IP" \
-    --name "egress-via-l2vpn" \
+    --name "l2ext-egress-via-l2vpn" \
     --action deliver \
     --output json | jq -r '.id')
   log_info "Egress route created: $ROUTE_EGRESS_ID"

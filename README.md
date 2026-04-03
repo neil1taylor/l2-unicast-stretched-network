@@ -137,5 +137,6 @@ This eliminates the MTU penalty from tunnel encapsulation (inner MTU goes from 1
 
 ## Documentation
 
+- **[docs/tutorial.md](docs/tutorial.md)** — Step-by-step deployment guide: prerequisites, each step with expected output, verification, troubleshooting, teardown, and recovery
 - **[design.md](design.md)** — Full technical design: HCX comparison, VPC fabric internals, all 6 traffic flows, /32 route architecture, performance considerations, troubleshooting
 - **[docs/vpc-l2-behavior.md](docs/vpc-l2-behavior.md)** — VPC L2 fabric behavior findings from testing

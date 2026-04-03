@@ -5,7 +5,8 @@
       "WebFetch(domain:developer.ibm.com)",
       "WebFetch(domain:www.ibm.com)",
       "WebFetch(domain:cloud.ibm.com)",
-      "WebFetch(domain:github.com)"
+      "WebFetch(domain:github.com)",
+      "Skill(commit-commands:commit)"
     ]
   }
 }

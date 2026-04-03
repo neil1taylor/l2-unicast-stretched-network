@@ -82,7 +82,7 @@ bash scripts/build/99-teardown.sh
   - `ibmcloud.sh` — Idempotent IBM Cloud CLI wrappers (all use `--output json | jq`)
   - `ssh.sh` — SSH/SCP helpers for VPC VSIs (`ubuntu@`, sudo via pipe) and VMware host
   - `vcenter.sh` — vCenter REST API for VM power operations
-- `config/vpc.conf` — All tuneable parameters (CIDRs, WireGuard, VXLAN, VMware details)
+- `scripts/build/00-vpc.conf` — All tuneable parameters (CIDRs, WireGuard, VXLAN, VMware details)
 - `scripts/build/` — Numbered build/provisioning scripts (run sequentially)
 - `scripts/test/` — Numbered test stages (run via `run-all.sh` or individually)
 - `scripts/experiments/` — One-off experiments and utilities
@@ -102,3 +102,62 @@ bash scripts/build/99-teardown.sh
 ## Security Note
 
 `.env` contains real IBM Cloud API keys and vCenter/NSX credentials. Never reference these values in outputs or commits.
+
+## Working Principles
+
+### Available Tools
+- **IBM Cloud CLI** (`ibmcloud`) — authenticated via credentials in `.env`
+- **OpenShift CLI** (`oc`) and **kubectl** — kubeconfig loaded from `.env` or local context
+- Source `.env` at the start of any session requiring IBM Cloud or cluster access
+
+### Be methodical
+Work step by step. Plan before executing. Confirm the current state of resources
+before modifying them. Do not assume — observe.
+
+### No shortcuts
+Do not skip validation steps, omit error handling, or defer cleanup.
+If the correct approach is slower, take the correct approach.
+
+### Complete each step before proceeding
+Do not move to the next task until the current one is confirmed complete.
+Use CLI output and resource state to verify, not assumption.
+
+### Verify before and after
+Before modifying a resource, describe or inspect it first.
+After modifying it, confirm the change took effect.
+Never assume a command succeeded — check the output.
+
+### Stay in scope
+Only modify files, resources, or configuration directly relevant to the current task.
+Do not refactor, rename, or reorganise unrelated code while working on something else.
+If you notice a problem outside the current scope, note it — do not fix it uninstructed.
+
+### When uncertain, stop
+If the correct next step is unclear, do not guess or pick the most likely path.
+State what is unclear and ask. A short pause is better than a wrong action that
+requires rollback.
+
+### Treat destructive operations with extra care
+Before deleting, overwriting, or replacing any resource or file, state what you are
+about to do and why. For IBM Cloud resources, prefer dry-run or plan output where
+available before applying changes.
+
+### Track progress explicitly
+For multi-step tasks, maintain a brief running summary of what has been completed,
+what is in progress, and what remains. This makes it easier to resume if a session
+is interrupted.
+
+### Do not suppress or work around errors
+If a command fails, diagnose the failure. Do not retry with a slightly different
+approach hoping it works. Do not catch errors silently. Understand why something
+failed before deciding how to proceed.
+
+### Do not act on assumptions
+If you are about to use a name, path, flag, or identifier that you have not
+explicitly confirmed in this session, confirm it first. Guessing and then
+correcting is not methodical work.
+
+### Research before acting
+Do not assume the names, paths, syntax, or behaviour of tools, plugins, CLIs,
+or APIs. Before using something for the first time in a session, verify it.
+Discovering the correct approach *after* a failed attempt is avoidable — avoid it.

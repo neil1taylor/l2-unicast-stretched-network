@@ -10,7 +10,7 @@ init
 
 ic_login
 
-PROFILE_NAME="l2vpn-route-daemon"
+PROFILE_NAME="l2ext-route-daemon"
 
 # ── Step 1: Enable metadata service on L2 VPN VSI ──
 log_info "Enabling metadata service on L2 VPN VSI (${L2VPN_VSI_ID})"
