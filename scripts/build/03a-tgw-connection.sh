@@ -51,7 +51,7 @@ fi
 
 # Set default prefix filter to deny
 log_info "Setting prefix filter default to deny"
-ibmcloud tg connection-update "$TGW_ID" "$CONN_ID" --prefix-filters-default deny 2>/dev/null || true
+ibmcloud tg connection-update "$TGW_ID" "$CONN_ID" --default-prefix-filter deny 2>/dev/null || true
 
 # Add permit for 10.20.0.0/24 (transit subnet only)
 EXISTING_FILTER=$(ibmcloud tg prefix-filters "$TGW_ID" "$CONN_ID" --output json 2>/dev/null | \
