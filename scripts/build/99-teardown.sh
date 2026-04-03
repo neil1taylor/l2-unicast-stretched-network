@@ -133,7 +133,14 @@ if [[ -n "${SECONDARY_VNI_ID:-}" ]]; then
   # Delete VNI
   curl -s -X DELETE "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}?version=2026-03-31&generation=2" \
     -H "Authorization: $TOKEN" 2>/dev/null
-  log_info "Secondary VNI cleaned up"
+  # Delete remaining reserved IPs (freed when VNI deletes)
+  sleep 10
+  for rip in $(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/subnets/${SUBNET_A_ID}/reserved_ips?version=2026-03-31&generation=2" \
+    -H "Authorization: $TOKEN" 2>/dev/null | jq -r '.reserved_ips[] | select(.name | test("^vmware-|^l2vpn-")) | .id' 2>/dev/null); do
+    curl -s -X DELETE "https://${REGION}.iaas.cloud.ibm.com/v1/subnets/${SUBNET_A_ID}/reserved_ips/${rip}?version=2026-03-31&generation=2" \
+      -H "Authorization: $TOKEN" 2>/dev/null
+  done
+  log_info "Secondary VNI and reserved IPs cleaned up"
 fi
 
 # Delete L2 VPN VSI
@@ -175,6 +182,19 @@ delete_if_exists "subnet" "${SUBNET_B_ID:-}"
 if [[ -n "${SUBNET_A_ID:-}" ]]; then
   log_info "Waiting for subnet deletions..."
   sleep 30
+fi
+
+# Delete TGW connection for l2ext-vpc
+if [[ -n "${VPC_ID:-}" && -n "${TGW_NAME:-}" ]]; then
+  TGW_ID=$(ibmcloud tg gateways --output json 2>/dev/null | jq -r ".[] | select(.name==\"${TGW_NAME}\") | .id")
+  if [[ -n "$TGW_ID" ]]; then
+    TGW_CONN_ID=$(ibmcloud tg connections "$TGW_ID" --output json 2>/dev/null | jq -r ".[] | select(.name==\"${VPC_NAME}\") | .id")
+    if [[ -n "$TGW_CONN_ID" ]]; then
+      log_info "Deleting TGW connection: $TGW_CONN_ID"
+      ibmcloud tg connection-delete "$TGW_ID" "$TGW_CONN_ID" --force 2>/dev/null || true
+      sleep 10
+    fi
+  fi
 fi
 
 # Delete VPC
