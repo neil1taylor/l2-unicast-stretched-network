@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Teardown: delete all VPC resources in reverse dependency order
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${SCRIPT_DIR}/../../lib/common.sh"
+source "${SCRIPT_DIR}/../../lib/ibmcloud.sh"
+init
+
+ic_login
+
+# Delete trusted profile (before VSI deletion — profile references the VSI)
+if [[ -n "${TRUSTED_PROFILE_ID:-}" ]]; then
+  log_info "Deleting trusted profile: $TRUSTED_PROFILE_ID"
+  ibmcloud iam trusted-profile-delete "$TRUSTED_PROFILE_ID" --force 2>/dev/null || \
+    log_warn "Failed to delete trusted profile (may already be gone)"
+fi
+
+require_cmd govc
+
+# govc environment for VMware cleanup
+export GOVC_URL="https://${vCenter_IP_address}"
+export GOVC_USERNAME="${vCenter_username}"
+export GOVC_PASSWORD="${vCenter_password}"
+export GOVC_INSECURE=1
+
+# Helper: delete resource if it exists
+delete_if_exists() {
+  local resource_type="$1" resource_id="$2" extra_args="${3:-}"
+  if [[ -z "$resource_id" ]]; then
+    log_warn "No ID for $resource_type — skipping"
+    return
+  fi
+  log_info "Deleting $resource_type: $resource_id"
+  # shellcheck disable=SC2086
+  if ibmcloud is "${resource_type}-delete" "$resource_id" --force $extra_args 2>/dev/null; then
+    log_info "Deleted $resource_type: $resource_id"
+  else
+    log_warn "Failed to delete $resource_type $resource_id (may already be gone)"
+  fi
+}
+
+# ── VMware cleanup ──
+log_info "Cleaning up VMware VMs"
+
+delete_vmware_vm() {
+  local vm_name="$1"
+  if govc vm.info "$vm_name" &>/dev/null; then
+    log_info "Powering off and deleting VMware VM: $vm_name"
+    govc vm.power -off -force "$vm_name" 2>/dev/null || true
+    govc vm.destroy "$vm_name" 2>/dev/null || true
+    log_info "Deleted VMware VM: $vm_name"
+  else
+    log_warn "VMware VM '$vm_name' not found — skipping"
+  fi
+}
+
+delete_vmware_vm "${VMWARE_L2VPN_HOST_NAME:-l2vpn-host}"
+delete_vmware_vm "${VMWARE_VM_A_NAME:-vm-a}"
+delete_vmware_vm "${VMWARE_VM_B_NAME:-vm-b}"
+
+# NSX cleanup helper
+NSX_AUTH=$(echo -n "${NSX_Manager_username}:${NSX_Manager_password}" | base64)
+nsx_delete() {
+  local path="$1" name="$2"
+  log_info "Deleting NSX $name"
+  curl -sk -X DELETE "https://${NSX_Manager_IP_address}${path}" \
+    -H "Authorization: Basic $NSX_AUTH" \
+    -H "Content-Type: application/json" 2>/dev/null || log_warn "Failed to delete NSX $name"
+}
+
+# Delete NSX segment
+if [[ -n "${NSX_SEGMENT_NAME:-}" ]]; then
+  nsx_delete "/policy/api/v1/infra/segments/${NSX_SEGMENT_NAME}" "segment ${NSX_SEGMENT_NAME}"
+  sleep 5
+fi
+
+# Delete T1 gateway firewall policy
+if [[ -n "${NSX_T1_GATEWAY:-}" ]]; then
+  nsx_delete "/policy/api/v1/infra/domains/default/gateway-policies/${NSX_T1_GATEWAY}-allow" "T1 firewall policy"
+fi
+
+# Delete T1 gateway (must be after segment deletion)
+if [[ -n "${NSX_T1_GATEWAY:-}" ]]; then
+  nsx_delete "/policy/api/v1/infra/tier-1s/${NSX_T1_GATEWAY}" "T1 gateway ${NSX_T1_GATEWAY}"
+fi
+
+# Delete migrated VSI if it exists (from migration test)
+if [[ -n "${MIGRATED_VSI_ID:-}" ]]; then
+  delete_if_exists "instance" "$MIGRATED_VSI_ID"
+  log_info "Waiting for migrated VSI deletion..."
+  sleep 30
+fi
+
+# Delete test VSIs
+delete_if_exists "instance" "${TEST_VSI_2_ID:-}"
+delete_if_exists "instance" "${TEST_VSI_1_ID:-}"
+
+# Delete L2 VPN VSI
+delete_if_exists "instance" "${L2VPN_VSI_ID:-}"
+
+# Wait for instance deletions to complete
+if [[ -n "${TEST_VSI_1_ID:-}" || -n "${L2VPN_VSI_ID:-}" ]]; then
+  log_info "Waiting for instance deletions to complete..."
+  sleep 60
+fi
+
+# Delete custom route
+if [[ -n "${VPC_ID:-}" && -n "${ROUTING_TABLE_ID:-}" && -n "${ROUTE_EGRESS_ID:-}" ]]; then
+  log_info "Deleting egress custom route"
+  ibmcloud is vpc-routing-table-route-delete "$VPC_ID" "$ROUTING_TABLE_ID" "$ROUTE_EGRESS_ID" --force 2>/dev/null || true
+fi
+
+# Restore Subnet A to default routing table before deleting custom routing table
+if [[ -n "${SUBNET_A_ID:-}" && -n "${VPC_ID:-}" ]]; then
+  DEFAULT_RT=$(ibmcloud is vpc-routing-tables "$VPC_ID" --output json 2>/dev/null | \
+    jq -r '.[] | select(.is_default==true) | .id' | head -1)
+  if [[ -n "$DEFAULT_RT" ]]; then
+    log_info "Restoring Subnet A to default routing table"
+    ibmcloud is subnet-update "$SUBNET_A_ID" --routing-table-id "$DEFAULT_RT" --output json >/dev/null 2>&1 || true
+  fi
+fi
+
+# Delete custom routing table
+if [[ -n "${VPC_ID:-}" && -n "${ROUTING_TABLE_ID:-}" ]]; then
+  log_info "Deleting routing table"
+  ibmcloud is vpc-routing-table-delete "$VPC_ID" "$ROUTING_TABLE_ID" --force 2>/dev/null || true
+fi
+
+# Delete subnets
+delete_if_exists "subnet" "${SUBNET_A_ID:-}"
+delete_if_exists "subnet" "${SUBNET_B_ID:-}"
+
+# Wait for subnet deletions
+if [[ -n "${SUBNET_A_ID:-}" ]]; then
+  log_info "Waiting for subnet deletions..."
+  sleep 30
+fi
+
+# Delete VPC
+delete_if_exists "vpc" "${VPC_ID:-}"
+
+# Delete SSH key (with confirmation)
+if [[ -n "${SSH_KEY_ID:-}" ]]; then
+  log_info "Deleting SSH key from IBM Cloud"
+  ibmcloud is key-delete "$SSH_KEY_ID" --force 2>/dev/null || true
+fi
+
+# Clean up state
+log_info "Cleaning up state files"
+rm -f "$STATE_FILE"
+
+log_info "Teardown complete"

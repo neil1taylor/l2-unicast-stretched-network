@@ -1,0 +1,141 @@
+# L2 Unicast Stretched Network: VMware to IBM Cloud VPC
+
+Migrate VMs one-by-one from VMware on-premises to IBM Cloud VPC while retaining their IP addresses.
+
+## Why
+
+VMware HCX extends a network segment at Layer 2 so VMs can move between sites without changing IPs, MACs, or default gateways. HCX cannot be used with IBM Cloud VPC — VPC is not a VMware environment.
+
+This project provides the same migration model using open-source components (WireGuard, VXLAN, Linux bridge). The one significant difference: **VPC has no BUM traffic** (broadcast, unknown unicast, multicast), so this is a unicast-only stretched network. ARP suppression replaces broadcast discovery, and a polling daemon replaces GARP-based MAC mobility.
+
+VMware remains the network owner. The NSX T1 gateway (192.168.10.1) is the default gateway for the entire stretched segment — both VMware VMs and VPC VSIs. All internet and external connectivity flows through VMware.
+
+See [design.md](design.md) for the full technical design, traffic flows, and troubleshooting.
+
+## Architecture
+
+```
+VPC Subnet B (10.20.0.0/24)             VMware (192.168.10.0/24)
+┌─────────────────────┐                 ┌──────────────────────┐
+│ L2 VPN VSI          │                 │ L2 VPN Host          │
+│ ens3 ──┐            │                 │          ┌── ens224  │
+│        ├─ br0       │                 │   br0 ──┤            │
+│ vxlan0─┘  │         │                 │   │     └── vxlan0   │
+│   (VNI MAC on br0)  │                 │   (ens224 MAC on br0)│
+│           │         │                 │         │            │
+│         wg0 ════════╪═══ TGW ════════╪═══════ wg0           │
+│  (encrypted UDP)    │                 │  ens192 (192.168.2.12)│
+└─────────────────────┘                 └──────────────────────┘
+                                          │
+                                        VM-A (192.168.10.50)
+                                        VM-B (192.168.10.60)
+```
+
+## Quick Start
+
+### Prerequisites
+
+- IBM Cloud CLI with VPC infrastructure plugin (`ibmcloud plugin install vpc-infrastructure`)
+- `jq`, `ssh`, `scp`, `curl`
+- `.env` file with IBM Cloud API key, vCenter, and NSX credentials (see `.env.example`)
+- Existing Transit Gateway connecting VPC and VMware
+
+### Deploy
+
+```bash
+# 1. VMware setup
+bash scripts/build/02-setup-vmware.sh
+
+# 2. Generate SSH key and provision VPC
+bash scripts/build/01-generate-ssh-key.sh
+bash scripts/build/03-vpc-provision.sh
+bash scripts/build/04-l2vpn-vsi-provision.sh
+bash scripts/build/05-trusted-profile.sh
+bash scripts/build/06-security-groups.sh
+bash scripts/build/07-custom-routes.sh
+bash scripts/build/08-test-vsi-provision.sh
+
+# 3. Configure WireGuard + VXLAN bridges (run in order)
+bash scripts/build/09-configure-l2vpn-vsi.sh
+bash scripts/build/10-configure-vmware-tunnel.sh
+
+# 4. Test
+bash scripts/test/run-all.sh
+bash scripts/test/run-all.sh --with-migration
+
+# 5. Teardown
+bash scripts/build/99-teardown.sh
+```
+
+### Enable Jumbo Frames
+
+VPC, Transit Gateway, and VMware all support MTU 9000. To enable:
+
+```bash
+# In config/vpc.conf, change:
+JUMBO_FRAMES="true"
+
+# Then re-run scripts 06 and 07 to apply
+```
+
+This eliminates the MTU penalty from tunnel encapsulation (inner MTU goes from 1350 to 8800).
+
+## Configuration
+
+| File | Purpose |
+|------|---------|
+| `config/vpc.conf` | All tuneable parameters: CIDRs, WireGuard, VXLAN, VMware details, jumbo frames |
+| `.env` | Credentials: IBM Cloud API key, vCenter/NSX usernames and passwords (**never commit**) |
+| `state/resources.env` | Runtime state: resource IDs captured during provisioning (used for idempotency and teardown) |
+
+## Project Structure
+
+### Build Scripts (`scripts/build/`, run sequentially)
+
+| Script | Purpose |
+|--------|---------|
+| `01-generate-ssh-key.sh` | Generate SSH key pair for VSI access |
+| `02-setup-vmware.sh` | NSX T1 gateway, segments, MAC discovery profile, OVA deploy, VMs |
+| `03-vpc-provision.sh` | VPC, subnets, SSH key upload |
+| `04-l2vpn-vsi-provision.sh` | L2 VPN VSI on Subnet B, enable IP spoofing |
+| `05-trusted-profile.sh` | Trusted profile for route daemon (instance identity auth, no API key on VSI) |
+| `06-security-groups.sh` | Security group rules (WireGuard UDP, ICMP, VPC CIDRs) |
+| `07-custom-routes.sh` | Egress custom route on Subnet A (`0.0.0.0/0 → L2 VPN VSI`) |
+| `08-test-vsi-provision.sh` | Test VSIs on Subnet A |
+| `09-configure-l2vpn-vsi.sh` | WireGuard + VXLAN bridge on L2 VPN VSI, deploy route daemon |
+| `10-configure-vmware-tunnel.sh` | WireGuard + VXLAN bridge on VMware L2 VPN Host, static ARP entries |
+| `99-teardown.sh` | Delete all resources in reverse dependency order |
+
+### Daemon (deployed to L2 VPN VSI by script 09)
+
+| File | Purpose |
+|------|---------|
+| `scripts/l2vpn-route-daemon.sh` | Polls VPC API every 60s, reconciles /32 return routes for Subnet A VSIs |
+| `scripts/l2vpn-route-daemon.service` | Systemd unit for the route daemon |
+| `scripts/l2vpn-vsi-bridge.service` | Systemd unit for the VXLAN-over-WireGuard bridge |
+
+### Libraries
+
+| File | Purpose |
+|------|---------|
+| `lib/common.sh` | Logging, .env loading, state management, prerequisite checks |
+| `lib/ibmcloud.sh` | Idempotent IBM Cloud CLI wrappers (all use `--output json \| jq`) |
+| `lib/ssh.sh` | SSH/SCP helpers for VPC VSIs and VMware host (via jump host) |
+| `lib/vcenter.sh` | vCenter REST API for VM power operations |
+
+### Tests (`scripts/test/`)
+
+| Test | What it verifies |
+|------|-----------------|
+| `01-tunnel.sh` | WireGuard tunnel connectivity |
+| `02-bridge-fdb.sh` | Bridge FDB entries and MAC learning |
+| `03-arp-verify.sh` | ARP resolution across the tunnel |
+| `04-e2e-ping.sh` | End-to-end ping (VPC ↔ VMware) |
+| `05-vxlan-health.sh` | VXLAN tunnel health and counters |
+| `06-migration.sh` | Full migration flow with iperf3 bandwidth comparison |
+| `run-all.sh` | Runs all stages; `--with-migration` includes stage 6 |
+
+## Documentation
+
+- **[design.md](design.md)** — Full technical design: HCX comparison, VPC fabric internals, all 6 traffic flows, /32 route architecture, performance considerations, troubleshooting
+- **[docs/vpc-l2-behavior.md](docs/vpc-l2-behavior.md)** — VPC L2 fabric behavior findings from testing

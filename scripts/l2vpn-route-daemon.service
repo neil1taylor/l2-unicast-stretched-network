@@ -1,0 +1,13 @@
+[Unit]
+Description=L2 VPN /32 Route Reconciliation Daemon
+After=l2vpn-vsi-bridge.service
+Requires=l2vpn-vsi-bridge.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/l2vpn-route-daemon.sh
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

@@ -19,14 +19,57 @@ scp_to_vsi() {
   scp $SSH_OPTS -i "$SSH_KEY_PATH" "$local_path" ubuntu@"$ip":"$remote_path"
 }
 
-# Run command on VMware L2 VPN Host
+# Run command on VMware L2 VPN Host (via L2 VPN VSI — Mac can't reach
+# 192.168.2.0/24 directly, must route through VPC → TGW → VMware mgmt)
 run_on_vmware() {
-  local ssh_args=""
+  local ssh_args="-J ubuntu@${L2VPN_PRIVATE_IP}"
   if [[ -n "${VMWARE_SSH_KEY:-}" ]]; then
-    ssh_args="-i $VMWARE_SSH_KEY"
+    ssh_args="$ssh_args -i $VMWARE_SSH_KEY"
   fi
   # shellcheck disable=SC2086
-  ssh $SSH_OPTS $ssh_args "${VMWARE_SSH_USER}@${VMWARE_L2VPN_HOST_IP}" "$@"
+  ssh $SSH_OPTS $ssh_args -i "$SSH_KEY_PATH" "${VMWARE_SSH_USER}@${VMWARE_L2VPN_HOST_IP}" "$@"
+}
+
+# Verify a VSI is reachable via SSH (single attempt, fast fail)
+# Usage: require_ssh <ip> <label>
+require_ssh() {
+  local ip="$1"
+  local label="${2:-$ip}"
+  if [[ -z "${ip:-}" ]]; then
+    log_error "$label IP is not set — was the VSI provisioned?"
+    exit 1
+  fi
+  # shellcheck disable=SC2086
+  if ! ssh $SSH_OPTS -i "$SSH_KEY_PATH" ubuntu@"$ip" "echo ok" &>/dev/null; then
+    log_error "Cannot reach $label ($ip) via SSH — is the VSI running?"
+    exit 1
+  fi
+}
+
+# Run command on a Subnet A VSI via L2 VPN VSI
+# Subnet A (192.168.10.0/24) is only reachable through the L2 bridge —
+# the L2 VPN VSI has /32 routes to Subnet A IPs via VPC gateway.
+# Mac can't route there directly (TGW sends 192.168.10.0/24 to VMware).
+run_on_subnet_a() {
+  local ip="$1"
+  shift
+  # shellcheck disable=SC2086
+  echo "$*" | ssh $SSH_OPTS -i "$SSH_KEY_PATH" -J ubuntu@"$L2VPN_PRIVATE_IP" ubuntu@"$ip" "sudo bash -s"
+}
+
+# Verify a Subnet A VSI is reachable (via L2 VPN VSI)
+require_subnet_a_ssh() {
+  local ip="$1"
+  local label="${2:-$ip}"
+  if [[ -z "${ip:-}" ]]; then
+    log_error "$label IP is not set — was the VSI provisioned?"
+    exit 1
+  fi
+  # shellcheck disable=SC2086
+  if ! ssh $SSH_OPTS -i "$SSH_KEY_PATH" -J ubuntu@"$L2VPN_PRIVATE_IP" ubuntu@"$ip" "echo ok" &>/dev/null; then
+    log_error "Cannot reach $label ($ip) via L2 VPN VSI — is the VSI running and /32 route added?"
+    exit 1
+  fi
 }
 
 # Wait for SSH to become available

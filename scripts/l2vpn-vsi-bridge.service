@@ -1,5 +1,5 @@
 [Unit]
-Description=L2 Extension VXLAN-over-WireGuard Bridge
+Description=L2 Unicast Stretched Network VXLAN-over-WireGuard Bridge
 After=network-online.target
 Wants=network-online.target
 

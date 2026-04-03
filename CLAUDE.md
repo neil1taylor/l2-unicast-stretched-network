@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Automation for simulating HCX-style L2 network extension over L3 between VMware on-premises and IBM Cloud VPC. Uses VXLAN-over-WireGuard tunnels with Linux bridge to allow VMs to retain their IP addresses during migration — MAC learning handles forwarding automatically.
+L2 unicast stretched network between VMware on-premises and IBM Cloud VPC — extends VMware's 192.168.10.0/24 segment into VPC so VMs can be migrated one-by-one while retaining their IP addresses. Same concept as VMware HCX, but unicast-only (no BUM traffic — VPC doesn't support it).
+
+VMware remains the network owner: NSX T1 (192.168.10.1) is the default gateway for the entire stretched segment, including VPC VSIs. All internet and external traffic flows through VMware.
 
 Connectivity between VMware and VPC is via an existing **Transit Gateway** (private IPs, no public internet). Management access to VSIs is via **VPN**.
 
@@ -48,27 +50,28 @@ VPC Subnet B (10.20.0.0/24)             VMware (192.168.10.0/24)
 ## Running
 
 ```bash
-# 1. VMware setup (NSX T1, segments, MAC discovery profile, OVA deploy, VMs)
-bash scripts/00-setup-vmware.sh
+# 1. VMware setup
+bash scripts/build/02-setup-vmware.sh
 
 # 2. Generate SSH key and provision VPC
-bash scripts/00-generate-ssh-key.sh
-bash scripts/01-vpc-provision.sh
-bash scripts/02-l2vpn-vsi-provision.sh
-bash scripts/03-security-groups.sh
-bash scripts/04-custom-routes.sh
-bash scripts/05-test-vsi-provision.sh
+bash scripts/build/01-generate-ssh-key.sh
+bash scripts/build/03-vpc-provision.sh
+bash scripts/build/04-l2vpn-vsi-provision.sh
+bash scripts/build/05-trusted-profile.sh
+bash scripts/build/06-security-groups.sh
+bash scripts/build/07-custom-routes.sh
+bash scripts/build/08-test-vsi-provision.sh
 
 # 3. Configure WireGuard + VXLAN bridges (run in order)
-bash scripts/06-configure-l2vpn-vsi.sh
-bash scripts/07-configure-vmware-tunnel.sh
+bash scripts/build/09-configure-l2vpn-vsi.sh
+bash scripts/build/10-configure-vmware-tunnel.sh
 
 # 4. Test
-bash tests/run-all.sh
-bash tests/run-all.sh --with-migration
+bash scripts/test/run-all.sh
+bash scripts/test/run-all.sh --with-migration
 
 # 5. Teardown
-bash scripts/99-teardown.sh
+bash scripts/build/99-teardown.sh
 ```
 
 ## Code Structure
@@ -79,8 +82,9 @@ bash scripts/99-teardown.sh
   - `ssh.sh` — SSH/SCP helpers for VPC VSIs (`ubuntu@`, sudo via pipe) and VMware host
   - `vcenter.sh` — vCenter REST API for VM power operations
 - `config/vpc.conf` — All tuneable parameters (CIDRs, WireGuard, VXLAN, VMware details)
-- `scripts/` — Numbered provisioning scripts (run sequentially)
-- `tests/` — Numbered test stages (run via `run-all.sh` or individually)
+- `scripts/build/` — Numbered build/provisioning scripts (run sequentially)
+- `scripts/test/` — Numbered test stages (run via `run-all.sh` or individually)
+- `scripts/experiments/` — One-off experiments and utilities
 - `state/resources.env` — Runtime state: captured resource IDs for idempotency and teardown
 - `.env` — Credentials (**never commit**)
 

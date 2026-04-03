@@ -153,6 +153,82 @@ ic_enable_ip_spoofing() {
   log_info "IP spoofing enabled"
 }
 
+# Get VNI ID for an instance
+ic_get_vni_id() {
+  local instance_id="$1"
+  local token vni_id
+  token=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
+  vni_id=$(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/instances/${instance_id}?version=2026-03-31&generation=2" \
+    -H "Authorization: $token" | jq -r '.primary_network_attachment.virtual_network_interface.id')
+
+  if [[ -z "$vni_id" || "$vni_id" == "null" ]]; then
+    log_error "Could not find VNI for instance $instance_id"
+    return 1
+  fi
+
+  echo "$vni_id"
+}
+
+# Disable IP spoofing on a VNI
+ic_disable_ip_spoofing() {
+  local instance_id="$1"
+  local token vni_id
+  token=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
+  vni_id=$(ic_get_vni_id "$instance_id")
+
+  log_info "Disabling IP spoofing on VNI $vni_id"
+  curl -s -X PATCH "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${vni_id}?version=2026-03-31&generation=2" \
+    -H "Authorization: $token" \
+    -H "Content-Type: application/json" \
+    -d '{"allow_ip_spoofing": false}' >/dev/null
+  log_info "IP spoofing disabled"
+}
+
+# Get IP spoofing state for an instance's VNI (returns "true" or "false")
+ic_get_ip_spoofing() {
+  local instance_id="$1"
+  local token vni_id
+  token=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
+  vni_id=$(ic_get_vni_id "$instance_id")
+
+  curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${vni_id}?version=2026-03-31&generation=2" \
+    -H "Authorization: $token" | jq -r '.allow_ip_spoofing'
+}
+
+# Reserve a secondary IP on a subnet, bound to a VNI
+ic_reserve_secondary_ip() {
+  local subnet_id="$1" address="$2" vni_id="$3"
+  local token result reserved_ip_id
+  token=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
+
+  log_info "Reserving secondary IP $address on subnet $subnet_id for VNI $vni_id"
+  result=$(curl -s -X POST "https://${REGION}.iaas.cloud.ibm.com/v1/subnets/${subnet_id}/reserved_ips?version=2026-03-31&generation=2" \
+    -H "Authorization: $token" \
+    -H "Content-Type: application/json" \
+    -d "{\"address\": \"$address\", \"target\": {\"id\": \"$vni_id\"}}")
+
+  reserved_ip_id=$(echo "$result" | jq -r '.id')
+  if [[ -z "$reserved_ip_id" || "$reserved_ip_id" == "null" ]]; then
+    log_error "Failed to reserve IP $address: $(echo "$result" | jq -r '.errors[0].message // "unknown error"')"
+    return 1
+  fi
+
+  log_info "Reserved IP $address: $reserved_ip_id"
+  echo "$reserved_ip_id"
+}
+
+# Delete a reserved IP from a subnet
+ic_delete_reserved_ip() {
+  local subnet_id="$1" reserved_ip_id="$2"
+  local token
+  token=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
+
+  log_info "Deleting reserved IP $reserved_ip_id from subnet $subnet_id"
+  curl -s -X DELETE "https://${REGION}.iaas.cloud.ibm.com/v1/subnets/${subnet_id}/reserved_ips/${reserved_ip_id}?version=2026-03-31&generation=2" \
+    -H "Authorization: $token" >/dev/null
+  log_info "Reserved IP deleted"
+}
+
 # Get default security group for a VPC
 ic_get_default_sg() {
   local vpc_id="$1"
