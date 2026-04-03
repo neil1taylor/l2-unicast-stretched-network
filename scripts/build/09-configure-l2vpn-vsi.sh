@@ -141,6 +141,7 @@ fi
 # so setup-vxlan-bridge.sh can restore the full stack after reboot.
 
 log_info "Deploying bridge systemd service for persistence"
+GATEWAY=$(echo "${L2VPN_PRIVATE_IP}" | sed 's/\.[0-9]*$/.1/')
 
 # Save WireGuard peer config for persistence (peer not set yet — will be updated by script 10)
 run_on_vsi "$L2VPN_PRIVATE_IP" "
