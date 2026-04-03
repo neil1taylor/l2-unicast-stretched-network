@@ -68,11 +68,21 @@ nsx_delete() {
     -H "Content-Type: application/json" 2>/dev/null || log_warn "Failed to delete NSX $name"
 }
 
-# Delete NSX segment
-if [[ -n "${NSX_SEGMENT_NAME:-}" ]]; then
-  nsx_delete "/policy/api/v1/infra/segments/${NSX_SEGMENT_NAME}" "segment ${NSX_SEGMENT_NAME}"
+# Delete NSX segments
+if [[ -n "${NSX_SEGMENT_WORKLOAD:-}" ]]; then
+  # Remove MAC discovery profile binding first
+  nsx_delete "/policy/api/v1/infra/segments/${NSX_SEGMENT_WORKLOAD}/segment-discovery-profile-binding-maps/l2ext-binding" "MAC discovery binding"
+  sleep 2
+  nsx_delete "/policy/api/v1/infra/segments/${NSX_SEGMENT_WORKLOAD}" "workload segment ${NSX_SEGMENT_WORKLOAD}"
   sleep 5
 fi
+if [[ -n "${NSX_SEGMENT_MGMT:-}" ]]; then
+  nsx_delete "/policy/api/v1/infra/segments/${NSX_SEGMENT_MGMT}" "transport segment ${NSX_SEGMENT_MGMT}"
+  sleep 5
+fi
+
+# Delete MAC discovery profile
+nsx_delete "/policy/api/v1/infra/mac-discovery-profiles/l2ext-mac-profile" "MAC discovery profile"
 
 # Delete T1 gateway firewall policy
 if [[ -n "${NSX_T1_GATEWAY:-}" ]]; then
@@ -91,9 +101,40 @@ if [[ -n "${MIGRATED_VSI_ID:-}" ]]; then
   sleep 30
 fi
 
+# Delete L2 behavior test VSIs
+delete_if_exists "instance" "${L2TEST_VSI_1_ID:-}"
+delete_if_exists "instance" "${L2TEST_VSI_2_ID:-}"
+
 # Delete test VSIs
 delete_if_exists "instance" "${TEST_VSI_2_ID:-}"
 delete_if_exists "instance" "${TEST_VSI_1_ID:-}"
+
+# Delete secondary VNI (TEE+DROP NIC on Subnet A) before deleting L2VPN VSI
+if [[ -n "${SECONDARY_VNI_ID:-}" ]]; then
+  log_info "Cleaning up secondary VNI: $SECONDARY_VNI_ID"
+  TOKEN=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
+  # Release all secondary reserved IPs from VNI
+  RIPS=$(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips?version=2026-03-31&generation=2" \
+    -H "Authorization: $TOKEN" 2>/dev/null | jq -r '.ips[].id' 2>/dev/null)
+  for rip_id in $RIPS; do
+    curl -s -X DELETE "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips/${rip_id}?version=2026-03-31&generation=2" \
+      -H "Authorization: $TOKEN" 2>/dev/null
+  done
+  # Detach from VSI
+  if [[ -n "${L2VPN_VSI_ID:-}" ]]; then
+    ATTACH_ID=$(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/instances/${L2VPN_VSI_ID}/network_attachments?version=2026-03-31&generation=2" \
+      -H "Authorization: $TOKEN" 2>/dev/null | jq -r '.network_attachments[] | select(.type=="secondary") | .id' 2>/dev/null)
+    if [[ -n "$ATTACH_ID" ]]; then
+      curl -s -X DELETE "https://${REGION}.iaas.cloud.ibm.com/v1/instances/${L2VPN_VSI_ID}/network_attachments/${ATTACH_ID}?version=2026-03-31&generation=2" \
+        -H "Authorization: $TOKEN" 2>/dev/null
+      sleep 10
+    fi
+  fi
+  # Delete VNI
+  curl -s -X DELETE "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}?version=2026-03-31&generation=2" \
+    -H "Authorization: $TOKEN" 2>/dev/null
+  log_info "Secondary VNI cleaned up"
+fi
 
 # Delete L2 VPN VSI
 delete_if_exists "instance" "${L2VPN_VSI_ID:-}"
