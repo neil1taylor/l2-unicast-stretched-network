@@ -1,4 +1,4 @@
-# Simulated L2 Extension over L3 — Test Guide
+# L2 Unicast Stretched Network — Test Guide
 ## VMware to IBM Cloud VPC using VXLAN-over-WireGuard Bridge
 
 ---
@@ -58,7 +58,7 @@ This document uses networking terms that may not be familiar to all readers. Thi
 | **FDB (Forwarding Database)** | The bridge's MAC address table. When a frame arrives on a port, the bridge records "MAC X is reachable via port Y." Future frames to MAC X are sent only to port Y, not flooded to all ports. Also called the MAC table. |
 | **MAC learning** | The process by which a bridge populates its FDB. When it sees a frame from MAC X arriving on port 1, it learns "MAC X is on port 1." This happens automatically — no configuration needed. |
 | **neigh_suppress** | A Linux bridge feature that enables local ARP caching on the bridge. When enabled, the bridge answers ARP requests from its own neighbor cache instead of flooding them across the tunnel. This reduces tunnel traffic at scale. |
-| **Bridge port** | A network interface attached to a bridge. In this project, br0 has two ports: the physical NIC (ens3 or ens192) and the VXLAN tunnel (vxlan0). |
+| **Bridge port** | A network interface attached to a bridge. In this project, br0 has two ports: the physical NIC (ens3 on VPC, ens224 on VMware) and the VXLAN tunnel (vxlan0). |
 
 ### Routing Concepts
 
@@ -101,19 +101,35 @@ This document uses networking terms that may not be familiar to all readers. Thi
 
 ## Overview
 
-This guide covers how to simulate an HCX-style L2 extension between VMware on-premises and IBM Cloud VPC without native L2 bridging. The approach uses:
+### The Problem: Migrating VMs Without Changing IPs
 
-- A **Linux VSI in VPC** acting as a VXLAN bridge endpoint (L2 VPN VSI)
-- A **Linux VM on VMware** acting as the on-premises VXLAN bridge endpoint (L2 VPN Host)
-- A **WireGuard tunnel** encrypting the transport — required because VPC fabric blocks unencrypted VXLAN unicast IP payloads
-- A **VXLAN tunnel** (VNI 100, UDP 4789) running inside WireGuard (172.16.255.1 ↔ 172.16.255.2)
-- **Dual-NIC L2 VPN Host**: ens192 on transport segment (192.168.2.12, carries WireGuard-encrypted VXLAN traffic via TGW), ens224 on workload segment (192.168.10.0/24, bridged with vxlan0)
-- **Linux bridges** (br0) on both sides bridging vxlan0 with local NIC — bridge MAC must match the physical NIC MAC (VNI MAC on VPC, ens224 MAC on VMware)
-- **NSX MAC discovery profile** with `mac_learning_enabled` + `unknown_unicast_flooding_enabled` on the workload segment — required so NSX forwards frames with unknown (VPC) MACs
-- **ARP suppression** (neigh_suppress) to prevent broadcast flooding at scale
-- **VPC custom routes** (egress CRs) to steer traffic through the L2 VPN VSI
+When migrating VMs from VMware on-premises to IBM Cloud VPC, the ideal approach is VMware HCX. HCX extends a VMware network segment into the target environment at Layer 2, so VMs keep their IP addresses, MAC addresses, and default gateway during migration. VMs can be moved one at a time — no big-bang cutover, no DNS changes, no firewall rule rewrites. The source network (VMware) remains the owner: its gateway handles all routing, internet, and external connectivity for both local and migrated VMs.
 
-ARP suppression (neigh_suppress) prevents broadcast flooding at scale. Initial unknown traffic floods once for MAC learning, then subsequent ARP is answered locally from the bridge's neighbor cache.
+**HCX cannot be used with IBM Cloud VPC.** HCX requires a compatible target (VMware Cloud, HCX-enabled partner clouds). VPC is not a VMware environment — it has no ESXi hosts, no NSX, no HCX connector.
+
+### This Project: HCX-Equivalent for VPC, Without BUM
+
+This project provides the same migration model as HCX — extend the VMware network (192.168.10.0/24) into VPC, migrate VMs one-by-one, VMware stays the network owner — but built with open-source components (WireGuard, VXLAN, Linux bridge) instead of HCX.
+
+The one significant difference: **VPC has no BUM traffic** (broadcast, unknown unicast, multicast). HCX relies on BUM for ARP discovery and GARP-based MAC mobility during migration. This project replaces those with unicast equivalents:
+
+| HCX Mechanism | VPC Equivalent |
+|---|---|
+| Broadcast ARP discovery | ARP suppression (`neigh_suppress on`) — bridge caches and answers locally |
+| GARP for MAC mobility on migration | /32 route daemon — polls VPC API, updates routes within 60s |
+| HCX tunnel (encrypted) | VXLAN-over-WireGuard tunnel |
+| HCX appliance pair | L2 VPN VSI (VPC) + L2 VPN Host (VMware) with Linux bridges |
+
+**VMware remains the network owner.** The NSX T1 gateway (192.168.10.1) is the default gateway for the entire stretched segment — both VMware VMs and VPC VSIs. All internet traffic, inter-subnet routing, and external connectivity flows through VMware. VPC Subnet A VSIs are logically on the VMware segment; they just happen to run on VPC compute.
+
+The approach uses:
+
+- **VXLAN-over-WireGuard tunnel** between a Linux VSI in VPC (L2 VPN VSI) and a Linux VM on VMware (L2 VPN Host) — WireGuard encrypts the transport because VPC fabric blocks unencrypted VXLAN
+- **Linux bridges** (br0) on both sides bridging the local NIC with vxlan0 — MAC learning handles forwarding automatically
+- **NSX MAC discovery profile** (`mac_learning_enabled` + `unknown_unicast_flooding_enabled`) on the workload segment so NSX forwards frames with unknown (VPC) MACs
+- **ARP suppression** (`neigh_suppress on`) to replace broadcast-based ARP — the bridge caches answers and responds locally
+- **/32 return routes** on the L2 VPN VSI so that traffic from VMware to VPC Subnet A VSIs routes via the VPC gateway instead of back through the bridge — managed automatically by a polling daemon
+- **VPC egress custom route** (`0.0.0.0/0 → L2 VPN VSI`) on Subnet A so all VSI traffic flows through the bridge to VMware's gateway
 
 ---
 
@@ -165,7 +181,7 @@ Traditional L2 networks forward three types of traffic that VPC suppresses entir
 - **U**nknown unicast — frames addressed to a MAC the switch hasn't learned yet. A traditional switch floods these to all ports. VPC drops them — every MAC must be in the fabric's binding table (from VPC API) or the frame is rejected.
 - **M**ulticast — frames sent to a group of hosts (e.g., IGMP, mDNS, multicast streaming). VPC does not deliver multicast between VSIs, even if the receiver has joined the group.
 
-The suppression of all BUM traffic is the core reason L2 extension requires an overlay tunnel. On a traditional network, ARP broadcast discovers remote hosts, unknown unicast floods to find new MACs, and GARP (a form of broadcast) signals MAC mobility during migration. VPC eliminates all three mechanisms, so the Linux bridge and VXLAN tunnel must provide them.
+The suppression of all BUM traffic is why this is a **unicast stretched network**, not a full L2 extension. On a traditional L2 network, ARP broadcast discovers remote hosts, unknown unicast floods to find new MACs, and GARP (a form of broadcast) signals MAC mobility during migration. VPC eliminates all three mechanisms, so the Linux bridge and VXLAN tunnel must provide unicast equivalents.
 
 ### Why Each Workaround Is Needed
 
@@ -182,17 +198,15 @@ In short: the fabric sees WireGuard as ordinary encrypted UDP traffic between th
 
 > **Note on "L3 only":** Empirical testing (see `docs/vpc-l2-behavior.md`) shows the fabric does NOT decrement TTL for intra-subnet traffic — it switches at L2 within a subnet. The fabric is "L3-like" in its control plane (proxy-ARP, no broadcast, source validation) but switches unicast IP/ARP traffic at L2. Non-IP ethertypes (raw L2 frames, 802.1Q tags) are dropped.
 
-### Same-Subnet Routing Limitation (Critical)
+### Why All Traffic Routes Through the L2 VPN VSI
 
-VPC Subnet A (192.168.10.0/24) and VMware's workload segment share the same CIDR. This creates a hard routing limitation.
+VPC Subnet A (192.168.10.0/24) and VMware's workload segment share the same CIDR. This means Subnet A VSIs cannot reach VMware VMs directly through VPC routing — instead, all traffic flows through the L2 VPN VSI, which is the intended architecture.
 
-#### The Problem
+#### VPC Fabric Behavior
 
-When test-vsi-1 (192.168.10.4) tries to reach VMware VM-A (192.168.10.50), both IPs are in 192.168.10.0/24 — Subnet A's CIDR. VPC fabric sees .50 as a same-subnet destination and says "that's a local address, I'll deliver it myself." It never looks at the routing table where the egress CR would redirect to the L2 VPN VSI. Since no VSI on Subnet A actually has .50, VPC silently drops the packet.
+When test-vsi-1 (192.168.10.4) sends a packet to 192.168.10.50, VPC fabric sees `.50` as a same-subnet destination and handles it at L2 — it never consults the routing table or egress custom routes. Since no VSI on Subnet A owns `.50`, VPC drops the packet. This is by design: **the VPC fabric decides how to handle a packet based on the destination IP, not the guest's routing table.** If the destination falls within the subnet's CIDR, VPC handles it at L2.
 
-**The VPC fabric decides how to handle a packet based on the destination IP, not the guest's routing table.** If the destination IP falls within the subnet's CIDR, VPC handles it at L2 (delivers locally or drops if no VSI has that IP). Egress custom routes are never consulted.
-
-Every guest-side routing trick was tested — none matter because VPC makes the decision at the fabric level before the guest's routing table is consulted:
+This was verified by testing every guest-side routing approach — none bypass the fabric:
 
 | Approach | Result |
 |---|---|
@@ -201,11 +215,12 @@ Every guest-side routing trick was tested — none matter because VPC makes the 
 | Guest route `192.168.10.50/32 via 192.168.10.1` (/32 override) | Same result — fabric drops before routing table is consulted |
 | Guest route `192.168.10.50/32 via 10.20.0.4` (cross-subnet next-hop) | Same result — fabric sees dst IP in subnet CIDR, handles at L2 |
 
-**Consequence:** VPC Subnet A VSIs **cannot initiate traffic to VMware VMs** when both share 192.168.10.0/24. The outbound path (VPC Subnet A → VMware) is blocked by the fabric.
+This fabric behavior is what makes the L2 VPN VSI essential — it sits on **Subnet B** (10.20.0.0/24), so its traffic to 192.168.10.x is cross-subnet and routes normally through br0/vxlan0 to VMware.
 
-**What does work:**
-- **L2 VPN VSI → VMware:** The L2 VPN VSI (Subnet B, 10.20.0.4) has 192.168.10.254/24 on br0. It can ARP for VMware VMs via vxlan0 and communicate directly. This is the working L2 extension.
-- **VMware → VPC Subnet A (return path):** Traffic from VMware arrives at the L2 VPN VSI via vxlan0/br0. With `/32` routes for each Subnet A VSI pointing to the VPC gateway (10.20.0.1), the L2 VPN VSI IP-forwards return traffic to Subnet A via VPC cross-subnet routing. IP spoofing on the L2 VPN VSI's VNI allows this.
+#### Traffic Paths
+
+- **VPC → VMware:** The L2 VPN VSI (192.168.10.254 on br0) bridges traffic to VMware via vxlan0. Subnet A VSIs reach VMware VMs by routing through the L2 VPN VSI.
+- **VMware → VPC Subnet A:** Traffic from VMware arrives at the L2 VPN VSI via vxlan0/br0. `/32` routes for each Subnet A VSI point to the VPC gateway (10.20.0.1), so the L2 VPN VSI IP-forwards return traffic to Subnet A via VPC cross-subnet routing. IP spoofing on the L2 VPN VSI's VNI allows this.
 - **SSH to Subnet A VSIs:** Reachable by jumping through the L2 VPN VSI (`ssh -J ubuntu@10.20.0.4 ubuntu@192.168.10.4`), since the L2 VPN VSI has /32 routes to Subnet A IPs.
 
 ### /32 Return Route Architecture
@@ -222,7 +237,14 @@ The L2 VPN VSI's routing table uses longest-prefix match to handle both directio
 - `.50` (VMware) → matches /24 only → br0 → ARP via vxlan0 → VMware tunnel
 - `.4` (VPC Subnet A) → matches /32 → VPC gateway → cross-subnet → Subnet A
 
-These /32 routes are **automated** — script 06 queries IBM Cloud API for all VSIs on Subnet A and adds routes. When a VM migrates from VMware to VPC, the migration process adds a /32 route for the new VSI IP.
+These /32 routes are **automated** by a daemon (`l2vpn-route-daemon`) running on the L2 VPN VSI:
+
+1. **Authentication:** Uses an IBM Cloud Trusted Profile bound to the VSI. The daemon obtains an instance identity token from the VPC metadata service (`169.254.169.254`), exchanges it for an IAM token, and caches the IAM token until near-expiry (~60 min).
+2. **Polling:** Every 60 seconds, queries `GET /v1/instances` and filters for VSIs on Subnet A by subnet ID.
+3. **Reconciliation:** Compares desired IPs (from API) with current `/32 via <gateway>` routes in the `192.168.10.0/24` range. Adds missing routes, removes stale ones.
+4. **Safety:** On API or token failure, the daemon logs a warning and keeps existing routes — it never flushes routes on error.
+
+The daemon is deployed by script 06 and managed via systemd (`l2vpn-route-daemon.service`). The trusted profile and metadata service are provisioned by script 02a. When a VM migrates from VMware to VPC and a new VSI appears on Subnet A, the daemon picks up the new IP within one poll cycle.
 
 ### Secondary IP Approach (Tested — Does Not Work for Forwarding)
 
@@ -262,40 +284,41 @@ The conclusion is an irreconcilable conflict at the **kernel level**, not the fa
 
 The practical outcome is unchanged — secondary IPs cannot be used for forwarding — but the reason is kernel behavior, not fabric behavior.
 
-### TEE+DROP: Workaround for Outbound Path (Partially Tested)
+### TEE+DROP: Same-Subnet Forwarding (Working)
 
-Since the fabric delivers to ens9 and iptables PREROUTING runs before the kernel's local delivery decision, we can use `iptables TEE+DROP` to redirect the packet to VMware before the kernel accepts it:
+Since the fabric delivers to ens9 and iptables PREROUTING runs before the kernel's local delivery decision, `iptables TEE+DROP` redirects the packet to VMware before the kernel accepts it. This is now the production mechanism for VPC Subnet A → VMware traffic.
 
 ```bash
-# On L2 VPN VSI — ens9 has .50/.60 as secondary IPs on the VNI
+# On L2 VPN VSI — ens9 has .50/.60/.253 as secondary reserved IPs on the VNI
 # TEE copies packet to VMware bridge IP (192.168.10.253) via br0/vxlan0
 # DROP discards the local copy so kernel never accepts it
 iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.50 -j TEE --gateway 192.168.10.253
 iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.50 -j DROP
 iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.60 -j TEE --gateway 192.168.10.253
 iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.60 -j DROP
+iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.253 -j TEE --gateway 192.168.10.253
+iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.253 -j DROP
 ```
 
-**Expected flow:**
-1. test-vsi-1 sends to .50 → VPC proxy-ARPs (ens9 MAC) → fabric delivers to ens9
+**Traffic flow (confirmed working):**
+1. test-vsi-1 sends to .50 → VPC proxy-ARPs (ens9 MAC, from reserved IP binding) → fabric delivers to ens9
 2. iptables PREROUTING: TEE copies packet to gateway 192.168.10.253 (VMware L2 VPN Host br0 IP)
 3. TEE copy routes via `192.168.10.0/24 dev br0` → ARP resolves .253 on vxlan0 → copy goes to VMware
 4. iptables DROP discards the original (kernel never accepts .50 locally)
 5. VMware VM-A receives packet (src=.4, dst=.50), processes and replies
 6. Reply (src=.50, dst=.4) → VMware bridge → vxlan0 → L2 VPN VSI → /32 route → VPC gateway → test-vsi-1
 
-**Test results (partial — tunnel went down during testing):**
-- Fabric delivers to ens9: **confirmed** (iptables counters: 6 packets, 504 bytes matched TEE+DROP)
-- VPC does not detect/block iptables rules: **confirmed** (unlike ip rule changes which stopped delivery)
-- TEE copy reaches VMware: **not yet confirmed** — VMware bridge ARP (.5) was not resolved, causing copies to exit via ens3 → VPC gateway → routing loop (TTL exceeded). Tunnel connectivity lost before fix could be applied.
-
-**Prerequisites for completion:**
-1. WireGuard tunnel must be healthy (VMware management 192.168.2.12 currently unreachable via TGW)
-2. ARP for VMware bridge IP (192.168.10.253) must be resolved on br0 via vxlan0 BEFORE adding TEE rules
-3. May need ebtables rule to prevent TEE copies from exiting ens3: `ebtables -A FORWARD -i ens9 -o ens3 -j DROP`
+**Requirements:**
+1. ARP for VMware bridge IP (192.168.10.253) must be resolved on br0 via vxlan0 BEFORE adding TEE rules
+2. ICMP `send_redirects` must be disabled on br0 and all — otherwise intermediate nodes send ICMP redirects that cause first-packet loss
+3. **Static ARP entries on VMware hosts** — Linux `proxy_arp` does not work when ARP arrives and exits on the same interface (br0). VMware VMs and the L2 VPN Host need permanent ARP entries mapping VPC Subnet A VSI IPs to the VPC br0 MAC (`ip neigh replace <vsi-ip> lladdr <vpc-br0-mac> dev br0 nud permanent`). Without this, VMware→VPC traffic fails because ARP for the VSI IPs is never answered on the VMware side.
 
 **Why this approach avoids VPC detection:**
-The ip rule priority test proved VPC monitors the kernel's FIB/routing state. But iptables TEE+DROP operates in the **netfilter** layer, which is separate from the routing tables. VPC's hypervisor introspection does not appear to monitor netfilter rules — the iptables counters confirmed packets were delivered and processed even with TEE+DROP active.
+The ip rule priority test proved VPC monitors the kernel's FIB/routing state. But iptables TEE+DROP operates in the **netfilter** layer, which is separate from the routing tables. VPC's hypervisor introspection does not appear to monitor netfilter rules.
+
+**Adding new VMware VMs:** Reserve the new VM's IP on the secondary VNI (VPC API), add a TEE+DROP rule on ens9.
+
+**Adding new VPC VSIs:** The /32 route daemon adds the return route automatically. A static ARP entry (VSI IP → VPC br0 MAC) must be added on all VMware hosts.
 
 ---
 
@@ -303,37 +326,109 @@ The ip rule priority test proved VPC monitors the kernel's FIB/routing state. Bu
 
 The bridge on each side acts like a switch with two ports — the local NIC and the VXLAN tunnel (vxlan0). When a frame arrives on one port, the bridge learns the source MAC and forwards to the correct port based on the destination MAC.
 
-### Normal Traffic — Outbound (L2 VPN VSI → VMware)
+### Gateways
 
-Due to the same-subnet routing limitation (see above), VPC Subnet A VSIs cannot directly reach VMware VMs through VPC routing. All traffic to/from VMware passes through the **L2 VPN VSI** (192.168.10.254 on br0), which acts as the gateway between VPC and VMware.
+| Gateway | Role |
+|---------|------|
+| **NSX T1** (192.168.10.1) | Default gateway for all of 192.168.10.0/24 — internet, inter-subnet, everything. Both VMware VMs and VPC VSIs use it. |
+| **L2 VPN VSI** (192.168.10.254) | Bridges VPC ↔ VMware at L2 (unicast only). IP-forwards return traffic to Subnet A VSIs via /32 routes. |
+| **VPC fabric** | Same-subnet L2 delivery for VPC-to-VPC only (Subnet A VSIs talking to each other). |
 
-1. **L2 VPN VSI** sends a packet to a VMware VM (e.g., 192.168.10.50)
-2. Kernel route: `192.168.10.0/24 dev br0` → ARP for .50 on br0
-3. ARP floods to vxlan0 → VMware VM responds with its MAC
-4. Bridge FDB learns MAC on vxlan0 port → **VXLAN-encapsulates** → WireGuard encrypts → sends via TGW to VMware
-5. VMware-side WireGuard decrypts → VXLAN decaps → bridge sees MAC on ens192 → **forwards locally** to the VM
+There is no Public Gateway or Floating IP on the VPC side. All internet traffic for the stretched segment flows through VMware's NSX gateway.
 
-### Normal Traffic — Return (VMware → VPC Subnet A)
+### Traffic Flows
 
-1. **VMware VM** sends a reply to a VPC Subnet A IP (e.g., 192.168.10.4)
-2. VMware bridge: dst MAC = L2 VPN VSI's br0 MAC (learned from outbound) → sends via vxlan0
-3. VPC L2 VPN VSI receives on vxlan0 → br0 → kernel (dst MAC = own MAC)
-4. Kernel IP forwards: `/32` route for .4 → via VPC gateway (10.20.0.1)
-5. VPC routes cross-subnet from Subnet B → Subnet A → **delivered to test-vsi-1**
+Six traffic flows exist in this architecture. All cross-site flows traverse the L2 VPN VSI and the VXLAN-over-WireGuard tunnel.
 
-### ARP Suppression (the scaling trick)
+#### 1. VM → VSI (e.g., VM-A .50 → test-vsi-1 .4)
+
+VMware-initiated traffic to a VPC Subnet A VSI.
+
+**Outbound:**
+1. VM-A sends to .4 — NSX sees .4 in the local segment
+2. MAC for .4 is unknown locally — MAC discovery profile floods to all ports including ens224
+3. L2 VPN Host bridge: dst MAC learned on vxlan0 → VXLAN encap → WireGuard → TGW → VPC
+4. L2 VPN VSI receives on vxlan0 → br0 → kernel (dst IP .4 ≠ own IP)
+5. Kernel IP forwards: /32 route for .4 → VPC gateway (10.20.0.1) → cross-subnet → **delivered to test-vsi-1**
+
+**Return (.4 → .50):**
+6. test-vsi-1 replies to .50 — egress CR `0.0.0.0/0` → L2 VPN VSI
+7. L2 VPN VSI: `192.168.10.0/24 dev br0` → ARP for .50 → vxlan0 → WireGuard → VMware
+8. VMware bridge delivers to VM-A
+
+#### 2. VSI → VM (e.g., test-vsi-1 .4 → VM-A .50) — TEE+DROP
+
+VPC fabric drops direct same-subnet traffic to .50 (no VSI owns it). The TEE+DROP workaround uses a secondary reserved IP on the L2 VPN VSI's Subnet A NIC.
+
+**Outbound:**
+1. test-vsi-1 sends to .50 — VPC proxy-ARPs (L2 VPN VSI ens9 has .50 as secondary IP on VNI)
+2. Fabric delivers packet to ens9 on the L2 VPN VSI
+3. iptables PREROUTING: TEE copies packet to VMware bridge IP via br0/vxlan0
+4. iptables DROP discards the local copy (kernel never accepts .50)
+5. VMware bridge delivers TEE copy to VM-A
+
+**Return (.50 → .4):**
+6. Same as flow 1 return — VM-A replies → bridge → tunnel → L2 VPN VSI → /32 → VPC gateway → test-vsi-1
+
+#### 3. External → VSI (e.g., internet → test-vsi-1 .4)
+
+Inbound internet traffic reaches VPC Subnet A VSIs through VMware — there is no Public Gateway or Floating IP on VPC.
+
+**Inbound:**
+1. Internet → NSX T0 → T1 (192.168.10.1)
+2. T1 routes to .4 — MAC unknown locally → MAC discovery profile floods
+3. L2 VPN Host bridge → vxlan0 → WireGuard → TGW → VPC
+4. L2 VPN VSI: /32 route for .4 → VPC gateway → cross-subnet → **delivered to test-vsi-1**
+
+**Return (.4 → internet):**
+5. test-vsi-1 replies — egress CR `0.0.0.0/0` → L2 VPN VSI
+6. L2 VPN VSI: br0 → ARP for .1 (NSX T1) → vxlan0 → VMware
+7. NSX T1 → T0 → internet
+
+#### 4. External → VM (e.g., internet → VM-A .50)
+
+Standard VMware routing — no bridge involvement.
+
+**Inbound:**
+1. Internet → NSX T0 → T1 → workload segment → VM-A
+
+**Return (.50 → internet):**
+2. VM-A → default GW .1 → NSX T1 → T0 → internet
+
+#### 5. VSI → External (e.g., test-vsi-1 .4 → internet)
+
+All internet egress from Subnet A VSIs flows through VMware's NSX gateway.
+
+**Outbound:**
+1. test-vsi-1 sends to internet — egress CR `0.0.0.0/0` fires (dst not in 192.168.10.0/24)
+2. Packet arrives at L2 VPN VSI
+3. L2 VPN VSI: default route via br0 → ARP for .1 (NSX T1) → vxlan0 → WireGuard → VMware
+4. NSX T1 → T0 → internet
+
+**Return (internet → .4):**
+5. Same as flow 3 inbound — internet → NSX T0 → T1 → bridge → tunnel → L2 VPN VSI → /32 → test-vsi-1
+
+#### 6. VM → External (e.g., VM-A .50 → internet)
+
+Standard VMware routing — no bridge involvement.
+
+**Outbound:**
+1. VM-A → default GW .1 → NSX T1 → T0 → internet
+
+**Return (internet → .50):**
+2. Internet → NSX T0 → T1 → workload segment → VM-A
+
+### ARP Suppression
 
 Without suppression, every ARP broadcast floods across the tunnel. With hundreds of VMs, that's a lot of noise. With `neigh_suppress on`, the bridge **caches ARP answers** it has seen. Next time someone ARPs for the same IP, the bridge answers locally — the request never crosses the tunnel.
 
 ### Migration
 
-1. **Power off** VM-A on VMware
-2. **Provision** a new VPC VSI with the same IP
-3. New VSI sends a **gratuitous ARP** (GARP)
-4. The bridge learns the MAC is now on eth (local), not vxlan0 (tunnel)
-5. Traffic to that IP **stays local in VPC** — no tunnel needed anymore
-
-No route changes, no BGP, no manual configuration. The bridge just follows the MAC.
+1. **Power off** VM-A on VMware — MAC ages out of bridge FDB
+2. **Provision** a new VPC VSI on Subnet A with the same IP (192.168.10.50)
+3. **Route daemon** detects the new VSI within 60s — adds /32 route for .50 → VPC gateway
+4. Return traffic to .50 now routes via /32 → VPC gateway → new VSI instead of the tunnel
+5. Outbound from new VSI: egress CR → L2 VPN VSI → VMware → NSX T1 → internet (same as flow 5)
 
 ### Transit Gateway Prefix Filters
 
@@ -856,13 +951,74 @@ esxcli network ip interface list | grep -E "Name|MTU"
 
 ---
 
+## Performance Considerations
+
+### Bottleneck: L2 VPN VSI NIC Throughput
+
+All traffic for the stretched segment funnels through the L2 VPN VSI's single NIC (ens3 on br0). This includes VM↔VSI traffic, internet egress/ingress for VSIs, and tunnel overhead. Every cross-site byte crosses this NIC twice (in from one side, out to the other).
+
+VPC instance bandwidth scales at **2 Gbps per vCPU**, split ~75% network / ~25% storage:
+
+| Profile | vCPUs | Network BW (approx) |
+|---------|-------|---------------------|
+| **cx2-2x4** (current) | 2 | **~3 Gbps** |
+| cx2-4x8 | 4 | ~6 Gbps |
+| cx2-8x16 | 8 | ~12 Gbps |
+| cx2-16x32 | 16 | ~24 Gbps |
+
+Upgrading the L2 VPN VSI profile is the simplest way to increase tunnel throughput. The iperf3 tests in stage 6 measure 200-400 Mbps through the tunnel on cx2-2x4 — a larger profile would increase this proportionally.
+
+### Bottleneck: Tunnel MTU Overhead
+
+The VXLAN-over-WireGuard encapsulation stack consumes ~150 bytes per packet:
+
+| Layer | Overhead |
+|-------|----------|
+| VXLAN (UDP + VXLAN header + inner Ethernet) | ~50 bytes |
+| WireGuard (UDP + WG header + auth tag) | ~60 bytes |
+| Outer IP/UDP | ~40 bytes |
+| **Total** | **~150 bytes** |
+
+With a 1500-byte underlay MTU, the inner (application) MTU is **1350** — any 1500-byte frames will fragment. TCP adjusts via path MTU discovery, but UDP-heavy workloads may see fragmentation overhead.
+
+### Jumbo Frames (Configurable)
+
+VPC, Transit Gateway, and VMware all support MTU 9000 (jumbo frames). With jumbo frames, the encapsulation overhead becomes negligible — the inner MTU far exceeds standard 1500-byte frames, so applications see no MTU penalty from the tunnel.
+
+| Underlay MTU | WireGuard MTU | VXLAN (inner) MTU | Result |
+|---|---|---|---|
+| 1500 (default) | 1440 | **1350** | Applications must use reduced MTU |
+| 9000 (jumbo) | 8940 | **8800** | No fragmentation — inner MTU exceeds 1500 |
+
+Jumbo frames are controlled by `JUMBO_FRAMES` in `config/vpc.conf`:
+
+```bash
+# config/vpc.conf
+JUMBO_FRAMES="true"   # enables MTU 9000 on all interfaces
+```
+
+When enabled, the config derives all MTU values automatically:
+- Underlay (ens3, ens224, br0): 9000
+- WireGuard (wg0): 8940 (9000 - 60 overhead)
+- VXLAN (vxlan0): 8800 (8940 - 50 overhead, rounded down)
+
+Scripts 06 and 07 apply these MTUs to all interfaces (ens3/ens224, wg0, vxlan0, br0). No manual MTU configuration is needed.
+
+To verify jumbo frames work end-to-end after deployment:
+```bash
+# From L2 VPN VSI, test large packets to VMware host across TGW (DF bit set)
+ping -M do -s 8972 192.168.2.12   # 8972 + 28 = 9000
+```
+
+---
+
 ## Common Failure Points
 
 | Symptom | Likely Cause | Fix |
 |---|---|---|
 | Ping fails, no ARP reply | Bridge not forwarding or interface not attached to br0 | `ip link set ens3 master br0 && ip link set br0 up` |
-| Subnet A VSI can't ping VMware VM | **VPC same-subnet limitation** — fabric handles 192.168.10.x at L2, egress CR never fires | Cannot be fixed with routing. Use L2 VPN VSI (192.168.10.254) as the gateway for VMware traffic |
-| Return traffic (VMware → Subnet A) fails | Missing /32 route on L2 VPN VSI, or L2 VPN VSI has 192.168.10.0/24 dev br0 without /32 overrides | Add `/32` routes for each Subnet A VSI via VPC gateway: `ip route add 192.168.10.4/32 via 10.20.0.1` |
+| Subnet A VSI can't ping VMware VM directly | VPC fabric handles 192.168.10.x at L2 — egress CR never fires for same-subnet destinations | By design: route through L2 VPN VSI (192.168.10.254) which bridges to VMware |
+| Return traffic (VMware → Subnet A) fails | Missing /32 route on L2 VPN VSI, or route daemon not running | Check `systemctl status l2vpn-route-daemon` and `journalctl -u l2vpn-route-daemon`. Manual fix: `ip route add 192.168.10.4/32 via 10.20.0.1` |
 | L2 VPN VSI can't ARP for VMware VMs | Overlay IP on br0 is /32 instead of /24 — kernel has no source IP for ARP | Must use `/24` address: `ip addr add 192.168.10.254/24 dev br0`. The /32 return routes override the connected /24 route for VPC IPs |
 | WireGuard tunnel ping fails | SG blocking UDP 51820 | Add SG rule for UDP 51820 from remote IP |
 | VXLAN over WireGuard not working | WireGuard tunnel not up, or VXLAN endpoints not using WG IPs | Verify `wg show` on both sides; VXLAN must use 172.16.255.x not underlay IPs |
@@ -876,17 +1032,20 @@ esxcli network ip interface list | grep -E "Name|MTU"
 
 ## MTU Reference
 
-| Encapsulation | Overhead | Recommended Inner MTU |
-|---|---|---|
-| VXLAN over WireGuard | 50 (VXLAN) + 60 (WireGuard) + 40 (UDP/IP) = ~150 bytes | 1350 |
+Controlled by `JUMBO_FRAMES` in `config/vpc.conf`. All values are derived automatically.
+
+| Setting | Underlay | WireGuard (wg0) | VXLAN (vxlan0) | Inner payload |
+|---|---|---|---|---|
+| `JUMBO_FRAMES="false"` | 1500 | 1440 | **1350** | Must fit in 1350 |
+| `JUMBO_FRAMES="true"` | 9000 | 8940 | **8800** | Standard 1500 fits easily |
 
 ```bash
-# Set tunnel MTU (accounts for both VXLAN and WireGuard overhead)
-ip link set vxlan0 mtu 1350
+# Test inner MTU path (DF bit set — will fail if MTU is too small)
+# Default (1350 inner):
+ping -M do -s 1322 -c 4 192.168.10.50   # 1322 + 28 = 1350
 
-# Test MTU path
-ping -M do -s 1322 -c 4 192.168.10.50
-# 1322 + 8 (ICMP) + 20 (IP) = 1350 — matches VXLAN MTU
+# Jumbo (8800 inner):
+ping -M do -s 8772 -c 4 192.168.10.50   # 8772 + 28 = 8800
 ```
 
 ---

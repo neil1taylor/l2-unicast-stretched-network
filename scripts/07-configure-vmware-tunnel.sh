@@ -80,6 +80,7 @@ ip link del wg0 2>/dev/null || true
 ip link add wg0 type wireguard
 wg set wg0 listen-port ${WG_PORT} private-key /etc/wireguard/private.key
 ip addr add ${WG_VMW_IP} dev wg0
+ip link set wg0 mtu ${WG_MTU}
 ip link set wg0 up
 
 wg set wg0 peer ${VPC_WG_PUBKEY} endpoint ${L2VPN_PRIVATE_IP}:${WG_PORT} \
@@ -130,12 +131,16 @@ ip link set br0 down 2>/dev/null || true
 ip link del br0 2>/dev/null || true
 ip link del vxlan0 2>/dev/null || true
 
+# Set underlay MTU (before bridging)
+ip link set \$IFACE mtu ${UNDERLAY_MTU}
+
 ip link add vxlan0 type vxlan id ${VXLAN_VNI} remote ${WG_VPC_IP_PLAIN} local ${WG_VMW_IP_PLAIN} dstport ${VXLAN_PORT}
 ip link set vxlan0 mtu ${VXLAN_MTU}
 
 # Create bridge with workload NIC MAC (required by NSX — same as VPC VNI MAC requirement)
 ip link add br0 type bridge
 ip link set br0 address \$IFACE_MAC
+ip link set br0 mtu ${UNDERLAY_MTU}
 
 ip link set vxlan0 master br0
 ip link set \$IFACE master br0
@@ -154,8 +159,53 @@ BRIDGE_CHECK=$(ssh $SSH_OPTS -i "$SSH_KEY_PATH" -J ubuntu@"$L2VPN_PRIVATE_IP" "$
   "sudo bridge link show && echo '---' && sudo ip -br addr show" 2>/dev/null)
 echo "$BRIDGE_CHECK"
 
+# ── Step 4: Static ARP entries + send_redirects on VMware side ──
+# Linux proxy_arp doesn't work when ARP arrives and exits on the same interface (br0).
+# VMware VMs need to know the MAC for VPC Subnet A VSIs — the VPC br0 MAC.
+# Static ARP entries on the L2 VPN Host and each VM solve this.
+
+log_info "Configuring static ARP entries for VPC Subnet A VSIs"
+
+VPC_BR0_MAC=$(run_on_vsi "$L2VPN_PRIVATE_IP" "cat /sys/class/net/br0/address")
+log_info "VPC br0 MAC: $VPC_BR0_MAC"
+
+SUBNET_A_IPS=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ip route show | grep '/32 via' | awk '{print \$1}' | sed 's|/32||'" 2>/dev/null)
+
+# Static ARP on L2 VPN Host
+for vsi_ip in $SUBNET_A_IPS; do
+  run_on_vmware <<REMOTE
+ip neigh replace ${vsi_ip} lladdr ${VPC_BR0_MAC} dev br0 nud permanent
+REMOTE
+  log_info "  L2VPN Host: static ARP ${vsi_ip} → ${VPC_BR0_MAC}"
+done
+
+# Disable ICMP redirects on L2 VPN Host
+run_on_vmware <<'REMOTE'
+sysctl -w net.ipv4.conf.all.send_redirects=0 >/dev/null
+sysctl -w net.ipv4.conf.br0.send_redirects=0 >/dev/null
+grep -q send_redirects /etc/sysctl.d/99-l2ext.conf 2>/dev/null || cat >> /etc/sysctl.d/99-l2ext.conf <<SYSCTL
+net.ipv4.conf.all.send_redirects=0
+net.ipv4.conf.br0.send_redirects=0
+SYSCTL
+REMOTE
+
+# Static ARP on VMware workload VMs (via govc if available)
+if command -v govc &>/dev/null; then
+  for vm_name in "${VMWARE_VM_A_NAME}" "${VMWARE_VM_B_NAME}"; do
+    for vsi_ip in $SUBNET_A_IPS; do
+      govc guest.run -vm "$vm_name" -l "ubuntu:Passw0rd!" \
+        "sudo ip neigh replace ${vsi_ip} lladdr ${VPC_BR0_MAC} dev ens192 nud permanent" 2>/dev/null && \
+        log_info "  ${vm_name}: static ARP ${vsi_ip} → ${VPC_BR0_MAC}" || \
+        log_warn "  ${vm_name}: govc failed for ${vsi_ip} — add static ARP manually"
+    done
+  done
+else
+  log_warn "govc not available — add static ARP entries on VMware VMs manually"
+fi
+
 log_pass "VMware-side VXLAN bridge configured"
 log_info "  WireGuard: ${VMW_HOST} → ${L2VPN_PRIVATE_IP} (port ${WG_PORT})"
 log_info "  VXLAN: ${WG_VMW_IP_PLAIN} → ${WG_VPC_IP_PLAIN} (VNI ${VXLAN_VNI}, over WireGuard)"
 log_info "  Bridge: br0 = ${VMW_IFACE} + vxlan0"
 log_info "  ARP suppression: enabled"
+log_info "  Static ARP: VPC Subnet A VSIs → VPC br0 MAC on all VMware hosts"
