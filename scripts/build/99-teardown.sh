@@ -58,25 +58,55 @@ delete_vmware_vm "${VMWARE_L2VPN_HOST_NAME:-l2vpn-host}"
 delete_vmware_vm "${VMWARE_VM_A_NAME:-vm-a}"
 delete_vmware_vm "${VMWARE_VM_B_NAME:-vm-b}"
 
+# Keep template for faster re-deploys — uncomment to remove it
+# TEMPLATE_NAME="ubuntu-2204-template"
+# if govc vm.info "$TEMPLATE_NAME" &>/dev/null; then
+#   log_info "Deleting template: $TEMPLATE_NAME"
+#   govc vm.destroy "$TEMPLATE_NAME" 2>/dev/null || true
+#   log_info "Deleted template: $TEMPLATE_NAME"
+# else
+#   log_warn "Template '$TEMPLATE_NAME' not found — skipping"
+# fi
+
 # NSX cleanup helper
 NSX_AUTH=$(echo -n "${NSX_Manager_username}:${NSX_Manager_password}" | base64)
 nsx_delete() {
   local path="$1" name="$2"
   log_info "Deleting NSX $name"
-  curl -sk -X DELETE "https://${NSX_Manager_IP_address}${path}" \
+  local http_code
+  http_code=$(curl -sk -o /dev/null -w "%{http_code}" -X DELETE "https://${NSX_Manager_IP_address}${path}" \
     -H "Authorization: Basic $NSX_AUTH" \
-    -H "Content-Type: application/json" 2>/dev/null || log_warn "Failed to delete NSX $name"
+    -H "Content-Type: application/json" 2>/dev/null) || true
+  if [[ "$http_code" == "404" ]]; then
+    log_info "NSX $name already deleted"
+  elif [[ "$http_code" != "200" ]]; then
+    log_warn "Failed to delete NSX $name (HTTP $http_code)"
+  fi
 }
 
-# Delete NSX segments
+# Helper: delete all ports on an NSX segment (required before segment deletion)
+nsx_delete_segment_ports() {
+  local seg_name="$1"
+  log_info "Cleaning up ports on segment '$seg_name'"
+  local ports
+  ports=$(curl -sk "https://${NSX_Manager_IP_address}/policy/api/v1/infra/segments/${seg_name}/ports" \
+    -H "Authorization: Basic $NSX_AUTH" 2>/dev/null | jq -r '.results[].id // empty' 2>/dev/null)
+  for port_id in $ports; do
+    nsx_delete "/policy/api/v1/infra/segments/${seg_name}/ports/${port_id}" "segment port ${port_id}"
+  done
+}
+
+# Delete NSX segments (ports first, then segments)
 if [[ -n "${NSX_SEGMENT_WORKLOAD:-}" ]]; then
   # Remove MAC discovery profile binding first
   nsx_delete "/policy/api/v1/infra/segments/${NSX_SEGMENT_WORKLOAD}/segment-discovery-profile-binding-maps/l2ext-binding" "MAC discovery binding"
   sleep 2
+  nsx_delete_segment_ports "$NSX_SEGMENT_WORKLOAD"
   nsx_delete "/policy/api/v1/infra/segments/${NSX_SEGMENT_WORKLOAD}" "workload segment ${NSX_SEGMENT_WORKLOAD}"
   sleep 5
 fi
 if [[ -n "${NSX_SEGMENT_MGMT:-}" ]]; then
+  nsx_delete_segment_ports "$NSX_SEGMENT_MGMT"
   nsx_delete "/policy/api/v1/infra/segments/${NSX_SEGMENT_MGMT}" "transport segment ${NSX_SEGMENT_MGMT}"
   sleep 5
 fi
@@ -89,7 +119,13 @@ if [[ -n "${NSX_T1_GATEWAY:-}" ]]; then
   nsx_delete "/policy/api/v1/infra/domains/default/gateway-policies/${NSX_T1_GATEWAY}-allow" "T1 firewall policy"
 fi
 
-# Delete T1 gateway (must be after segment deletion)
+# Delete T1 locale service (must be before T1 deletion)
+if [[ -n "${NSX_T1_GATEWAY:-}" ]]; then
+  nsx_delete "/policy/api/v1/infra/tier-1s/${NSX_T1_GATEWAY}/locale-services/${NSX_T1_GATEWAY}-SR" "T1 locale service"
+  sleep 3
+fi
+
+# Delete T1 gateway (must be after segment + locale service deletion)
 if [[ -n "${NSX_T1_GATEWAY:-}" ]]; then
   nsx_delete "/policy/api/v1/infra/tier-1s/${NSX_T1_GATEWAY}" "T1 gateway ${NSX_T1_GATEWAY}"
 fi
@@ -136,7 +172,7 @@ if [[ -n "${SECONDARY_VNI_ID:-}" ]]; then
   # Delete remaining reserved IPs (freed when VNI deletes)
   sleep 10
   for rip in $(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/subnets/${SUBNET_A_ID}/reserved_ips?version=2026-03-31&generation=2" \
-    -H "Authorization: $TOKEN" 2>/dev/null | jq -r '.reserved_ips[] | select(.name | test("^vmware-|^l2vpn-")) | .id' 2>/dev/null); do
+    -H "Authorization: $TOKEN" 2>/dev/null | jq -r '.reserved_ips[] | select(.name | test("^l2ext-")) | .id' 2>/dev/null); do
     curl -s -X DELETE "https://${REGION}.iaas.cloud.ibm.com/v1/subnets/${SUBNET_A_ID}/reserved_ips/${rip}?version=2026-03-31&generation=2" \
       -H "Authorization: $TOKEN" 2>/dev/null
   done
@@ -182,6 +218,20 @@ delete_if_exists "subnet" "${SUBNET_B_ID:-}"
 if [[ -n "${SUBNET_A_ID:-}" ]]; then
   log_info "Waiting for subnet deletions..."
   sleep 30
+fi
+
+# Delete named security group
+if [[ -n "${SG_ID:-}" ]]; then
+  log_info "Deleting security group: $SG_ID"
+  ibmcloud is security-group-delete "$SG_ID" --force 2>/dev/null || \
+    log_warn "Failed to delete security group (may already be gone)"
+fi
+
+# Delete named network ACL
+if [[ -n "${ACL_ID:-}" ]]; then
+  log_info "Deleting network ACL: $ACL_ID"
+  ibmcloud is network-acl-delete "$ACL_ID" --force 2>/dev/null || \
+    log_warn "Failed to delete network ACL (may already be gone)"
 fi
 
 # Delete TGW connection for l2ext-vpc
