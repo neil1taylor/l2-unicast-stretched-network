@@ -115,6 +115,14 @@ run_on_vsi "$L2VPN_PRIVATE_IP" "
     persistent-keepalive 25
 "
 
+# Update persistence config with real peer info (was PENDING during script 09)
+run_on_vsi "$L2VPN_PRIVATE_IP" "
+  sed -i 's|^WG_PEER_PUBKEY=.*|WG_PEER_PUBKEY=${VMW_PUBKEY}|' /etc/l2ext/l2ext.conf
+  sed -i 's|^WG_PEER_ENDPOINT=.*|WG_PEER_ENDPOINT=${VMWARE_L2VPN_HOST_IP}:${WG_PORT}|' /etc/l2ext/l2ext.conf
+  sed -i 's|^WG_PEER_ALLOWED=.*|WG_PEER_ALLOWED=${WG_VMW_IP_PLAIN}/32,192.168.10.0/24,10.20.0.0/24|' /etc/l2ext/l2ext.conf
+"
+log_info "Updated persistence config with WireGuard peer"
+
 # Verify WireGuard tunnel
 log_info "Verifying WireGuard tunnel..."
 sleep 5
