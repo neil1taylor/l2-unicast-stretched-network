@@ -113,10 +113,23 @@ _ic_poll_by_name() {
 # Login to IBM Cloud
 ic_login() {
   log_info "Logging into IBM Cloud (region: $REGION)"
-  # Disable interactive update prompt — it breaks non-interactive commands
+  # Isolate CLI config per project — prevents concurrent sessions (e.g. two
+  # Claude Code windows targeting different resource groups) from stomping
+  # on each other's ~/.bluemix/config.json.
+  export IBMCLOUD_HOME="${PROJECT_ROOT}/.ibmcloud"
+  mkdir -p "$IBMCLOUD_HOME/.bluemix"
+  # Symlink plugins from global installation so IS/TG etc. are available
+  ln -sfn "$HOME/.bluemix/plugins" "$IBMCLOUD_HOME/.bluemix/plugins"
+
+  # Disable interactive update/version prompts — they break non-interactive commands
+  export IBMCLOUD_VERSION_CHECK=false
+  export IBMCLOUD_COLOR=false
   ibmcloud config --check-version=false 2>/dev/null || true
   ibmcloud login --apikey "$IC_API_KEY" -r "$REGION" -g "$RESOURCE_GROUP" -q 2>/dev/null || \
     ibmcloud login --apikey "$IC_API_KEY" -r "$REGION" -q
+
+  # Export API key so CLI can auto-reauthenticate if session expires mid-script
+  export IBMCLOUD_API_KEY="$IC_API_KEY"
 
   # Create resource group if it doesn't exist yet
   if ! ibmcloud resource groups --output json 2>/dev/null | jq -e ".[] | select(.name==\"$RESOURCE_GROUP\")" >/dev/null 2>&1; then
@@ -397,23 +410,32 @@ ic_ensure_sg() {
 # Add security group rule (idempotent — checks for existing matching rule)
 ic_ensure_sg_rule() {
   local sg_id="$1" direction="$2" protocol="$3" remote="$4"
-  local existing
+  local existing cli_protocol="$protocol"
 
   # Map convenience alias to valid CLI protocol
-  if [[ "$protocol" == "icmp_tcp_udp" ]]; then
-    protocol="all"
+  if [[ "$cli_protocol" == "icmp_tcp_udp" ]]; then
+    cli_protocol="all"
+  fi
+
+  # IBM Cloud API returns "icmp_tcp_udp" for rules created with "all" protocol,
+  # so check for both values to avoid creating duplicates
+  local proto_filter
+  if [[ "$cli_protocol" == "all" ]]; then
+    proto_filter='(.protocol=="all" or .protocol=="icmp_tcp_udp")'
+  else
+    proto_filter=".protocol==\"$cli_protocol\""
   fi
 
   existing=$(ibmcloud is security-group-rules "$sg_id" --output json 2>/dev/null | \
-    jq -r "[.[] | select(.direction==\"$direction\" and .protocol==\"$protocol\" and .remote.cidr_block==\"$remote\")] | length")
+    jq -r "[.[] | select(.direction==\"$direction\" and $proto_filter and .remote.cidr_block==\"$remote\")] | length") || existing="0"
 
-  if [[ "$existing" -gt 0 ]]; then
-    log_info "SG rule already exists: $direction $protocol from $remote"
+  if [[ "${existing:-0}" -gt 0 ]]; then
+    log_info "SG rule already exists: $direction $cli_protocol from $remote"
     return 0
   fi
 
-  log_info "Adding SG rule: $direction $protocol from $remote"
-  ibmcloud is security-group-rule-add "$sg_id" "$direction" "$protocol" --remote "$remote" --output json >/dev/null
+  log_info "Adding SG rule: $direction $cli_protocol from $remote"
+  ibmcloud is security-group-rule-add "$sg_id" "$direction" "$cli_protocol" --remote "$remote" --output json >/dev/null
 }
 
 # Add security group rule by protocol number

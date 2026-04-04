@@ -43,8 +43,8 @@ ic_ensure_sg_rule "$SG_ID" inbound icmp_tcp_udp "192.168.2.0/24"
 # SSH from anywhere (management access via VPN)
 # ic_ensure_sg_rule doesn't support port ranges, add directly
 EXISTING_SSH=$(ibmcloud is security-group-rules "$SG_ID" --output json 2>/dev/null | \
-  jq '[.[] | select(.direction=="inbound" and .protocol=="tcp" and .port_min==22 and .remote.cidr_block=="0.0.0.0/0")] | length')
-if [[ "$EXISTING_SSH" -eq 0 ]]; then
+  jq '[.[] | select(.direction=="inbound" and .protocol=="tcp" and .port_min==22 and .remote.cidr_block=="0.0.0.0/0")] | length') || EXISTING_SSH="0"
+if [[ "${EXISTING_SSH:-0}" -eq 0 ]]; then
   log_info "Adding SG rule: inbound tcp 22 from 0.0.0.0/0"
   ibmcloud is security-group-rule-add "$SG_ID" inbound tcp --remote "0.0.0.0/0" --port-min 22 --port-max 22 --output json >/dev/null
 fi
