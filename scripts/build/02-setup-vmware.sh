@@ -125,15 +125,29 @@ fi
 # VMs on the custom T1 segments (192.168.2.0/24, 192.168.10.0/24) need SNAT
 # on the T0 to reach the IBM Cloud service network (DNS, mirrors) and public
 # internet (apt repos). The BCR has no return route for these overlay subnets.
+#
+# Rules are scoped to the BCR uplink interfaces so they only apply to traffic
+# exiting via BCR — TGW/GRE traffic is unaffected (no SNAT on GRE path).
 
-# Discover T0 private uplink IP (used for service network SNAT)
-T0_PRIVATE_IP=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/locale-services/T0-workload-vcsvsan-SR/interfaces" | \
+T0_LS="T0-workload-vcsvsan-SR"
+T0_IFACE_BASE="/infra/tier-0s/${NSX_T0_GATEWAY}/locale-services/${T0_LS}/interfaces"
+
+# Discover T0 interface paths and IPs
+T0_INTERFACES=$(nsx_api GET "/policy/api/v1${T0_IFACE_BASE}")
+
+T0_PRIVATE_IP=$(echo "$T0_INTERFACES" | \
   jq -r '.results[] | select(.display_name | test("private-uplink-01")) | .subnets[0].ip_addresses[0] // empty')
 
-# Discover existing public SNAT IP from T0 (reuse same translated address)
-# Match public uplink IPs — the T0's public uplinks are on the same subnet
-T0_PUBLIC_SNAT_IP=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/locale-services/T0-workload-vcsvsan-SR/interfaces" | \
-  jq -r '[.results[] | select(.display_name | test("public-uplink")) | .subnets[0].ip_addresses[0]] | first // empty')
+# Discover public SNAT IP from existing T0 NAT rules (dedicated IP, not the uplink interface IP)
+T0_PUBLIC_SNAT_IP=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules" | \
+  jq -r '[.results[] | select(.action=="SNAT" and (.id | startswith("l2ext") | not)) | .translated_network] | map(select(test("^158\\."))) | first // empty')
+
+# Build scope arrays (JSON) for private and public uplinks
+T0_PRIVATE_SCOPE=$(echo "$T0_INTERFACES" | \
+  jq -c '[.results[] | select(.display_name | test("private-uplink")) | .path]')
+
+T0_PUBLIC_SCOPE=$(echo "$T0_INTERFACES" | \
+  jq -c '[.results[] | select(.display_name | test("public-uplink")) | .path]')
 
 if [[ -z "$T0_PRIVATE_IP" ]]; then
   log_warn "Could not discover T0 private uplink IP — skipping SNAT rules"
@@ -147,21 +161,21 @@ else
       seg_cidr="192.168.10.0/24"
     fi
 
-    # Private SNAT: segment → IBM private network (10.0.0.0/8) via T0 private uplink
-    # BCR doesn't know overlay subnets — SNAT required for all BCR-bound traffic
-    # Inbound traffic from TGW/GRE is unaffected (SNAT only matches by source)
+    # Private SNAT: segment → IBM private network (10.0.0.0/8) via BCR private uplinks
+    # Scoped to private uplinks so TGW/GRE traffic is not SNATed
     RULE_ID="l2ext-${seg_name}-private-10-snat"
     RULE_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" 2>/dev/null | jq -r '.id // empty')
     if [[ -n "$RULE_EXISTS" ]]; then
       log_info "SNAT rule '$RULE_ID' already exists"
     else
-      log_info "Creating SNAT: $seg_cidr → $T0_PRIVATE_IP (dest 10.0.0.0/8)"
+      log_info "Creating SNAT: $seg_cidr → $T0_PRIVATE_IP (dest 10.0.0.0/8, scope: private uplinks)"
       nsx_api PATCH "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" -d "{
         \"display_name\": \"${RULE_ID}\",
         \"action\": \"SNAT\",
         \"source_network\": \"${seg_cidr}\",
         \"destination_network\": \"10.0.0.0/8\",
         \"translated_network\": \"${T0_PRIVATE_IP}\",
+        \"scope\": ${T0_PRIVATE_SCOPE},
         \"enabled\": true,
         \"logging\": false,
         \"sequence_number\": 99
@@ -169,19 +183,20 @@ else
       log_pass "SNAT created: $RULE_ID"
     fi
 
-    # Private SNAT: segment → IBM service network (161.26.0.0/16) via T0 private uplink
+    # Private SNAT: segment → IBM service network (161.26.0.0/16) via BCR private uplinks
     RULE_ID="l2ext-${seg_name}-private-snat"
     RULE_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" 2>/dev/null | jq -r '.id // empty')
     if [[ -n "$RULE_EXISTS" ]]; then
       log_info "SNAT rule '$RULE_ID' already exists"
     else
-      log_info "Creating SNAT: $seg_cidr → $T0_PRIVATE_IP (dest 161.26.0.0/16)"
+      log_info "Creating SNAT: $seg_cidr → $T0_PRIVATE_IP (dest 161.26.0.0/16, scope: private uplinks)"
       nsx_api PATCH "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" -d "{
         \"display_name\": \"${RULE_ID}\",
         \"action\": \"SNAT\",
         \"source_network\": \"${seg_cidr}\",
         \"destination_network\": \"161.26.0.0/16\",
         \"translated_network\": \"${T0_PRIVATE_IP}\",
+        \"scope\": ${T0_PRIVATE_SCOPE},
         \"enabled\": true,
         \"logging\": false,
         \"sequence_number\": 100
@@ -189,19 +204,21 @@ else
       log_pass "SNAT created: $RULE_ID"
     fi
 
-    # Public SNAT: segment → any destination via T0 public uplink IP
-    # NSX does not accept 0.0.0.0/0 as destination_network — omit for "any"
+    # Public SNAT: segment → internet via BCR public uplinks
+    # No destination_network — NSX does not accept 0.0.0.0/0
+    # Scoped to public uplinks so TGW/GRE traffic is not SNATed
     RULE_ID="l2ext-${seg_name}-public-snat"
     RULE_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" 2>/dev/null | jq -r '.id // empty')
     if [[ -n "$RULE_EXISTS" ]]; then
       log_info "SNAT rule '$RULE_ID' already exists"
     else
-      log_info "Creating SNAT: $seg_cidr → $T0_PUBLIC_SNAT_IP (any destination)"
+      log_info "Creating SNAT: $seg_cidr → $T0_PUBLIC_SNAT_IP (internet, scope: public uplinks)"
       nsx_api PATCH "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" -d "{
         \"display_name\": \"${RULE_ID}\",
         \"action\": \"SNAT\",
         \"source_network\": \"${seg_cidr}\",
         \"translated_network\": \"${T0_PUBLIC_SNAT_IP}\",
+        \"scope\": ${T0_PUBLIC_SCOPE},
         \"enabled\": true,
         \"logging\": false,
         \"sequence_number\": 101
@@ -594,7 +611,7 @@ log_info "VXLAN bridge on L2 VPN Host will be configured after VPC provisioning 
 log_pass "VMware setup complete"
 echo ""
 log_info "Created:"
-log_info "  NSX segment: $NSX_SEGMENT_NAME (192.168.10.0/24)"
+log_info "  NSX segment: $NSX_SEGMENT_WORKLOAD (192.168.10.0/24)"
 log_info "  L2 VPN Host: $L2VPN_HOST_NAME ($L2VPN_HOST_IP) — MAC: $L2VPN_HOST_MAC"
 log_info "  VM-A: vm-a ($VMWARE_VM_A_IP) — MAC: $VM_A_MAC"
 log_info "  VM-B: vm-b ($VMWARE_VM_B_IP) — MAC: $VM_B_MAC"

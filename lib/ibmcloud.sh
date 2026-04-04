@@ -25,7 +25,11 @@ ic_ensure_vpc() {
     log_info "VPC '$name' already exists: $vpc_id"
   else
     log_info "Creating VPC '$name'"
-    vpc_id=$(ibmcloud is vpc-create "$name" --output json | jq -r '.id')
+    vpc_id=$(ibmcloud is vpc-create "$name" --output json 2>&1 | jq -r '.id // empty')
+    if [[ -z "$vpc_id" ]]; then
+      sleep 3
+      vpc_id=$(ibmcloud is vpcs --output json 2>/dev/null | jq -r ".[] | select(.name==\"$name\") | .id" | head -1)
+    fi
     log_info "VPC created: $vpc_id"
   fi
 
@@ -43,7 +47,11 @@ ic_ensure_subnet() {
     log_info "Subnet '$name' already exists: $subnet_id"
   else
     log_info "Creating subnet '$name' ($cidr) in zone $zone"
-    subnet_id=$(ibmcloud is subnet-create "$name" "$vpc_id" --zone "$zone" --ipv4-cidr-block "$cidr" --output json | jq -r '.id')
+    subnet_id=$(ibmcloud is subnet-create "$name" "$vpc_id" --zone "$zone" --ipv4-cidr-block "$cidr" --output json 2>&1 | jq -r '.id // empty')
+    if [[ -z "$subnet_id" ]]; then
+      sleep 3
+      subnet_id=$(ibmcloud is subnets --output json 2>/dev/null | jq -r ".[] | select(.name==\"$name\" and .vpc.id==\"$vpc_id\") | .id" | head -1)
+    fi
     log_info "Subnet created: $subnet_id"
   fi
 
@@ -60,7 +68,11 @@ ic_ensure_ssh_key() {
     log_info "SSH key '$name' already exists: $key_id"
   else
     log_info "Uploading SSH key '$name'"
-    key_id=$(ibmcloud is key-create "$name" @"$pub_key_file" --output json | jq -r '.id')
+    key_id=$(ibmcloud is key-create "$name" @"$pub_key_file" --output json 2>&1 | jq -r '.id // empty')
+    if [[ -z "$key_id" ]]; then
+      sleep 3
+      key_id=$(ibmcloud is keys --output json 2>/dev/null | jq -r ".[] | select(.name==\"$name\") | .id" | head -1)
+    fi
     log_info "SSH key uploaded: $key_id"
   fi
 
@@ -87,7 +99,7 @@ ic_get_image_id() {
 
 # Ensure instance exists, return ID
 ic_ensure_instance() {
-  local name="$1" vpc_id="$2" zone="$3" profile="$4" subnet_id="$5" image_id="$6" key_id="$7"
+  local name="$1" vpc_id="$2" zone="$3" profile="$4" subnet_id="$5" image_id="$6" key_id="$7" sg_id="${8:-}"
   local instance_id
 
   instance_id=$(ibmcloud is instances --output json 2>/dev/null | jq -r ".[] | select(.name==\"$name\") | .id" | head -1)
@@ -95,8 +107,18 @@ ic_ensure_instance() {
     log_info "Instance '$name' already exists: $instance_id"
   else
     log_info "Creating instance '$name' (profile: $profile)"
+    local sg_args=""
+    if [[ -n "$sg_id" ]]; then
+      sg_args="--sgs $sg_id"
+    fi
+    # shellcheck disable=SC2086
     instance_id=$(ibmcloud is instance-create "$name" "$vpc_id" "$zone" "$profile" "$subnet_id" \
-      --image "$image_id" --keys "$key_id" --output json | jq -r '.id')
+      --image "$image_id" --keys "$key_id" $sg_args --output json 2>&1 | jq -r '.id // empty')
+    if [[ -z "$instance_id" ]]; then
+      # Fallback: JSON parse failed, look up by name
+      sleep 5
+      instance_id=$(ibmcloud is instances --output json 2>/dev/null | jq -r ".[] | select(.name==\"$name\") | .id" | head -1)
+    fi
     log_info "Instance created: $instance_id"
   fi
 
@@ -240,6 +262,24 @@ ic_delete_reserved_ip() {
 ic_get_default_sg() {
   local vpc_id="$1"
   ibmcloud is vpc "$vpc_id" --output json 2>/dev/null | jq -r '.default_security_group.id'
+}
+
+# Ensure named security group exists, return ID
+ic_ensure_sg() {
+  local name="$1" vpc_id="$2"
+  local sg_id
+  sg_id=$(ibmcloud is security-groups --output json 2>/dev/null | jq -r ".[] | select(.name==\"$name\" and .vpc.id==\"$vpc_id\") | .id" | head -1)
+  if [[ -n "$sg_id" ]]; then
+    log_info "Security group '$name' already exists: $sg_id"
+  else
+    log_info "Creating security group '$name'"
+    ibmcloud is security-group-create "$name" "$vpc_id" >/dev/null 2>&1
+    sleep 2
+    sg_id=$(ibmcloud is security-groups --output json 2>/dev/null | jq -r ".[] | select(.name==\"$name\" and .vpc.id==\"$vpc_id\") | .id" | head -1)
+    log_info "Security group created: $sg_id"
+  fi
+  save_state "SG_ID" "$sg_id"
+  echo "$sg_id"
 }
 
 # Add security group rule (idempotent — checks for existing matching rule)

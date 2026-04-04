@@ -209,9 +209,34 @@ ibmcloud tg connections tgw-de --output json | jq '.[] | select(.name | contains
 
 ---
 
-### Step 4: L2 VPN VSI
+### Step 4: Security Groups
 
-**What this does:** Creates the L2 VPN VSI on Subnet B. This is the VPC-side bridge endpoint — all traffic between VPC and VMware flows through it. Also enables IP spoofing on the VNI (required for forwarding bridged frames with non-VSI source IPs).
+**What this does:** Creates a named security group (`l2ext-sg`) and adds inbound rules to allow WireGuard (UDP 51820) from the VMware host, ICMP for testing, and TCP/UDP from VPC CIDRs. Must run before the VSI provisioning step so the VSI can be assigned to this SG.
+
+```bash
+bash scripts/build/06-security-groups.sh
+```
+
+**Expected output:**
+```
+[INFO]  Creating security group 'l2ext-sg'
+[INFO]  Security group created: r010-...
+[INFO]  Adding SG rule: inbound icmp_tcp_udp from 192.168.2.12/32
+[INFO]  Adding SG rule: inbound icmp from 0.0.0.0/0
+```
+
+**Verify:**
+```bash
+ibmcloud is security-group l2ext-sg --output json | jq '.id'
+```
+
+**If it fails:** Check that `state/resources.env` has a valid `VPC_ID` from step 03.
+
+---
+
+### Step 5: L2 VPN VSI
+
+**What this does:** Creates the L2 VPN VSI on Subnet B. This is the VPC-side bridge endpoint — all traffic between VPC and VMware flows through it. Also enables IP spoofing on the VNI (required for forwarding bridged frames with non-VSI source IPs). Also serves as the SSH jump host for reaching VMware.
 
 ```bash
 bash scripts/build/04-l2vpn-vsi-provision.sh
@@ -239,7 +264,7 @@ Should return the VSI hostname. If SSH times out, check your VPN connection.
 
 ---
 
-### Step 5: Trusted Profile
+### Step 6: Trusted Profile
 
 **What this does:** Creates an IBM Cloud Trusted Profile bound to the L2 VPN VSI. This lets the route daemon (deployed later) authenticate to the VPC API using instance identity — no API key stored on the VSI. Also enables the metadata service on the VSI.
 
@@ -262,30 +287,6 @@ ibmcloud iam trusted-profiles | grep l2vpn-route-daemon
 ```
 
 **If it fails:** The most common issue is that the L2 VPN VSI ID in `state/resources.env` doesn't match a real instance. Re-run script 04 if the VSI was deleted and recreated.
-
----
-
-### Step 6: Security Groups
-
-**What this does:** Adds inbound security group rules to allow WireGuard (UDP 51820) from the VMware host, ICMP for testing, and TCP/UDP from VPC CIDRs.
-
-```bash
-bash scripts/build/06-security-groups.sh
-```
-
-**Expected output:**
-```
-[INFO]  Adding SG rule: inbound icmp_tcp_udp from 192.168.2.12/32
-[INFO]  Adding SG rule: inbound icmp from 0.0.0.0/0
-```
-
-**Verify:**
-```bash
-ibmcloud is security-group-rules $(ibmcloud is vpc l2ext-vpc --output json | jq -r '.default_security_group.id') --output json | jq '.[].remote'
-```
-You should see entries for `192.168.2.12/32`, `192.168.10.0/24`, `0.0.0.0/0`, the VPC subnet CIDRs, `10.0.0.0/8`, and `192.168.2.0/24`.
-
-**If it fails:** Usually a missing VPC or security group. Check that `state/resources.env` has valid `VPC_ID` and `SG_ID` values from step 03. If the security group was deleted, re-run script 03 first.
 
 ---
 

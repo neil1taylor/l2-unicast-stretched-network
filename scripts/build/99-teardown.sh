@@ -215,14 +215,18 @@ if [[ -n "${VPC_ID:-}" && -n "${ROUTING_TABLE_ID:-}" ]]; then
   ibmcloud is vpc-routing-table-delete "$VPC_ID" "$ROUTING_TABLE_ID" --force 2>/dev/null || true
 fi
 
-# Delete subnets
-delete_if_exists "subnet" "${SUBNET_A_ID:-}"
-delete_if_exists "subnet" "${SUBNET_B_ID:-}"
-
-# Wait for subnet deletions
-if [[ -n "${SUBNET_A_ID:-}" ]]; then
-  log_info "Waiting for subnet deletions..."
-  sleep 30
+# Delete TGW connection for l2ext-vpc (must be before subnet/VPC deletion)
+if [[ -n "${VPC_ID:-}" && -n "${TGW_NAME:-}" ]]; then
+  TGW_ID=$(ibmcloud tg gateways --output json 2>/dev/null | jq -r ".[] | select(.name==\"${TGW_NAME}\") | .id")
+  if [[ -n "$TGW_ID" ]]; then
+    TGW_CONN_ID=$(ibmcloud tg connections "$TGW_ID" --output json 2>/dev/null | jq -r ".[] | select(.name==\"${VPC_NAME}\") | .id")
+    if [[ -n "$TGW_CONN_ID" ]]; then
+      log_info "Deleting TGW connection: $TGW_CONN_ID"
+      ibmcloud tg connection-delete "$TGW_ID" "$TGW_CONN_ID" --force 2>/dev/null || true
+      log_info "Waiting for TGW connection deletion..."
+      sleep 30
+    fi
+  fi
 fi
 
 # Delete named security group
@@ -239,17 +243,14 @@ if [[ -n "${ACL_ID:-}" ]]; then
     log_warn "Failed to delete network ACL (may already be gone)"
 fi
 
-# Delete TGW connection for l2ext-vpc
-if [[ -n "${VPC_ID:-}" && -n "${TGW_NAME:-}" ]]; then
-  TGW_ID=$(ibmcloud tg gateways --output json 2>/dev/null | jq -r ".[] | select(.name==\"${TGW_NAME}\") | .id")
-  if [[ -n "$TGW_ID" ]]; then
-    TGW_CONN_ID=$(ibmcloud tg connections "$TGW_ID" --output json 2>/dev/null | jq -r ".[] | select(.name==\"${VPC_NAME}\") | .id")
-    if [[ -n "$TGW_CONN_ID" ]]; then
-      log_info "Deleting TGW connection: $TGW_CONN_ID"
-      ibmcloud tg connection-delete "$TGW_ID" "$TGW_CONN_ID" --force 2>/dev/null || true
-      sleep 10
-    fi
-  fi
+# Delete subnets
+delete_if_exists "subnet" "${SUBNET_A_ID:-}"
+delete_if_exists "subnet" "${SUBNET_B_ID:-}"
+
+# Wait for subnet deletions
+if [[ -n "${SUBNET_A_ID:-}" ]]; then
+  log_info "Waiting for subnet deletions..."
+  sleep 30
 fi
 
 # Delete VPC

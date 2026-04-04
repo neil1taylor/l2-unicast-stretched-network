@@ -37,6 +37,19 @@ VPC Subnet B (192.168.20.0/24)             VMware (192.168.10.0/24)
 - **NSX MAC discovery profile** with `mac_learning_enabled` + `unknown_unicast_flooding_enabled` on the workload segment — required so NSX forwards frames with unknown (VPC) MACs
 - **T1 gateway** (`l2ext-t1`) — edge-backed with locale service, hosts both the transport segment (192.168.2.0/24, gateway .1) and workload segment (192.168.10.0/24, gateway .1). L2 VPN Host connects both NICs to this T1. Default route on L2 VPN Host via 192.168.2.1 for return traffic to VPC/TGW
 - **IP spoofing** enabled on VPC L2 VPN VSI VNI — required for forwarding bridged frames
+- **T0 SNAT rules** required for overlay VMs to reach BCR — the BCR has no return route for overlay subnets (192.168.2.0/24, 192.168.10.0/24). Three tiers: dest 10.0.0.0/8 → private uplink (10.85.32.68), dest 161.26.0.0/16 → private uplink, catch-all → public IP (158.177.127.5). Public SNAT IP is a dedicated address, NOT the T0 uplink interface IP (.2)
+- **T0 SNAT breaks VPN return traffic** — the catch-all public SNAT (no destination filter) rewrites the source of return packets from overlay VMs, breaking VPNaaS reverse-NAT. Interface `scope` on NAT rules does NOT prevent this (NSX evaluates NAT before routing decision). Unresolved: need a way to exempt TGW-bound return traffic from SNAT
+
+### T0 Routing
+
+The T0 has static routes to the BCR and BGP-learned routes from TGW:
+- **Static**: `10.0.0.0/8`, `161.26.0.0/16`, `166.8.0.0/14` → BCR private (10.85.32.65); `0.0.0.0/0` → BCR public (158.177.127.1)
+- **BGP** (from TGW, AS 65521): VPC subnet prefixes (e.g., `10.234.0.0/22`) — more specific than /8 static, so TGW wins for VPC-bound traffic
+- T1 connected routes (`192.168.2.0/24`, `192.168.10.0/24`) redistributed into BGP via `TIER1_CONNECTED`
+
+### VPN Access
+
+Management VPN is `roks-virt-vpn-server` on `vpc-eu-de-roks` (separate VPC, same TGW). Client pool `10.22.0.0/20`, VPN server IP `10.234.0.4`. VPN routes use `translate` action (SNAT to VPC IP) for `10.0.0.0/8`, `172.16.0.0/16`, `192.168.0.0/16`. DNS servers: `10.234.0.5`, `10.234.4.4`.
 
 ### Network Details
 
@@ -57,9 +70,9 @@ bash scripts/build/02-setup-vmware.sh
 bash scripts/build/01-generate-ssh-key.sh
 bash scripts/build/03-vpc-provision.sh
 bash scripts/build/03a-tgw-connection.sh
+bash scripts/build/06-security-groups.sh
 bash scripts/build/04-l2vpn-vsi-provision.sh
 bash scripts/build/05-trusted-profile.sh
-bash scripts/build/06-security-groups.sh
 bash scripts/build/07-custom-routes.sh
 bash scripts/build/08-test-vsi-provision.sh
 

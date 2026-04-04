@@ -243,7 +243,7 @@ log_info "Deploying /32 route reconciliation daemon"
 GATEWAY=$(echo "${L2VPN_PRIVATE_IP}" | sed 's/\.[0-9]*$/.1/')
 
 if [[ -z "${TRUSTED_PROFILE_ID:-}" ]]; then
-  log_error "TRUSTED_PROFILE_ID not set — run scripts/02a-trusted-profile.sh first"
+  log_error "TRUSTED_PROFILE_ID not set — run scripts/build/05-trusted-profile.sh first"
   exit 1
 fi
 
