@@ -1,0 +1,26 @@
+# Shared variables — populated by gen-inventory.sh from Terraform outputs
+# Values below are defaults; gen-inventory.sh overwrites this file.
+
+wg_port: 51820
+vxlan_vni: 100
+vxlan_port: 4789
+
+underlay_mtu: 9000
+wg_mtu: 8940
+vxlan_mtu: 8800
+
+wg_vpc_ip: "172.16.255.1/30"
+wg_vmw_ip: "172.16.255.2/30"
+wg_vpc_ip_plain: "172.16.255.1"
+wg_vmw_ip_plain: "172.16.255.2"
+
+subnet_a_cidr: "192.168.10.0/24"
+subnet_b_cidr: "192.168.20.0/24"
+
+vmware_vm_a_ip: "192.168.10.50"
+vmware_vm_b_ip: "192.168.10.60"
+
+tee_drop_ips:
+  - "{{ vmware_vm_a_ip }}"
+  - "{{ vmware_vm_b_ip }}"
+  - "192.168.10.253"

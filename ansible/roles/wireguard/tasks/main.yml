@@ -1,0 +1,47 @@
+---
+- name: Create WireGuard config directory
+  file:
+    path: /etc/wireguard
+    state: directory
+    mode: "0700"
+
+- name: Deploy WireGuard private key
+  copy:
+    content: "{{ wg_private_key }}"
+    dest: /etc/wireguard/private.key
+    mode: "0600"
+  no_log: true
+
+- name: Deploy WireGuard public key
+  copy:
+    content: "{{ wg_public_key }}"
+    dest: /etc/wireguard/public.key
+    mode: "0644"
+
+- name: Remove existing WireGuard interface
+  command: ip link del wg0
+  failed_when: false
+  changed_when: true
+
+- name: Create WireGuard interface
+  command: ip link add wg0 type wireguard
+
+- name: Configure WireGuard listen port and private key
+  command: wg set wg0 listen-port {{ wg_port }} private-key /etc/wireguard/private.key
+
+- name: Assign WireGuard IP address
+  command: ip addr add {{ wg_local_ip }} dev wg0
+
+- name: Set WireGuard MTU
+  command: ip link set wg0 mtu {{ wg_mtu }}
+
+- name: Bring up WireGuard interface
+  command: ip link set wg0 up
+
+- name: Add WireGuard peer
+  command: >
+    wg set wg0 peer {{ wg_peer_pubkey }}
+    endpoint {{ wg_peer_endpoint }}:{{ wg_port }}
+    allowed-ips {{ wg_peer_allowed_ips }}
+    persistent-keepalive 25
+  when: wg_peer_pubkey is defined and wg_peer_pubkey != "PENDING"

@@ -1,0 +1,16 @@
+IFACE={{ bridge_iface }}
+WG_PORT={{ wg_port }}
+WG_LOCAL_IP={{ wg_local_ip }}
+WG_REMOTE_IP_PLAIN={{ wg_remote_ip_plain }}
+WG_LOCAL_IP_PLAIN={{ wg_local_ip_plain }}
+WG_MTU={{ wg_mtu }}
+WG_PEER_PUBKEY={{ wg_peer_pubkey | default('PENDING') }}
+WG_PEER_ENDPOINT={{ wg_peer_endpoint | default('PENDING') }}
+WG_PEER_ALLOWED={{ wg_peer_allowed_ips | default('PENDING') }}
+VXLAN_VNI={{ vxlan_vni }}
+VXLAN_PORT={{ vxlan_port }}
+VXLAN_MTU={{ vxlan_mtu }}
+UNDERLAY_MTU={{ underlay_mtu }}
+BRIDGE_IP={{ bridge_ip }}
+BRIDGE_OVERLAY_IP={{ bridge_overlay_ip | default('') }}
+GATEWAY={{ bridge_gateway }}

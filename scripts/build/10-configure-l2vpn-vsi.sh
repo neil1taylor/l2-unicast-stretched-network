@@ -27,7 +27,22 @@ wait_for_ssh "$L2VPN_PRIVATE_IP"
 
 # Install required packages
 log_info "Installing packages on L2 VPN VSI"
-run_on_vsi "$L2VPN_PRIVATE_IP" "DEBIAN_FRONTEND=noninteractive apt-get update -qq && apt-get install -y -qq net-tools tcpdump arping bridge-utils wireguard-tools"
+run_on_vsi "$L2VPN_PRIVATE_IP" "
+  # Point to IBM Cloud private DNS (required for mirrors.adn.networklayer.com)
+  cat > /etc/resolv.conf <<DNS
+nameserver 161.26.0.10
+nameserver 161.26.0.11
+DNS
+
+  # Test DNS resolution — fall back to public mirrors if private DNS unreachable
+  if ! getent hosts mirrors.adn.networklayer.com >/dev/null 2>&1; then
+    echo 'nameserver 8.8.8.8' > /etc/resolv.conf
+    sed -i 's|mirrors.adn.networklayer.com|archive.ubuntu.com|g' /etc/apt/sources.list
+  fi
+
+  DEBIAN_FRONTEND=noninteractive apt-get update -qq && \
+    apt-get install -y -qq net-tools tcpdump arping bridge-utils wireguard-tools
+"
 
 # Get the VSI's primary interface name
 VSI_IFACE=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ip -o link show | awk -F': ' '/^[0-9]+: e/{print \$2}' | head -1")

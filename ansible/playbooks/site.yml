@@ -1,0 +1,53 @@
+---
+# Full L2 extension configuration: VPC side, then VMware side.
+# Run after: terraform apply && ./gen-inventory.sh
+
+# Play 1: Configure VPC L2 VPN VSI (reachable directly via VPN)
+- name: Configure VPC L2 VPN VSI
+  hosts: vpc_l2vpn_vsi
+  become: true
+  roles:
+    - common
+    - sysctl
+    - wireguard
+    - vxlan_bridge
+    - bridge_persistence
+    - route_daemon
+    - tee_drop
+
+# Play 2: Configure VMware L2 VPN Host (SSH jump through VPC VSI → TGW → 192.168.2.12)
+- name: Configure VMware L2 VPN Host
+  hosts: vmware_l2vpn_host
+  become: true
+  roles:
+    - common
+    - sysctl
+    - wireguard
+    - vxlan_bridge
+
+# Play 3: Update VPC persistence config with VMware peer info (was PENDING)
+- name: Update VPC persistence config with peer info
+  hosts: vpc_l2vpn_vsi
+  become: true
+  roles:
+    - bridge_persistence
+
+# Play 4: Static ARP on VMware L2 VPN Host
+- name: Configure static ARP on VMware L2 VPN Host
+  hosts: vmware_l2vpn_host
+  become: true
+  vars:
+    static_arp_entries: "{{ subnet_a_vsi_ips | default([]) | map('community.general.dict_kv', 'ip') | list }}"
+  roles:
+    - static_arp
+  when: vpc_br0_mac is defined
+
+# Play 5: Static ARP on VMware workload VMs (via community.vmware.vmware_vm_shell or direct SSH)
+- name: Configure static ARP on VMware workload VMs
+  hosts: vmware_workload_vms
+  become: true
+  vars:
+    static_arp_entries: "{{ subnet_a_vsi_ips | default([]) | map('community.general.dict_kv', 'ip') | list }}"
+  roles:
+    - static_arp
+  when: vpc_br0_mac is defined

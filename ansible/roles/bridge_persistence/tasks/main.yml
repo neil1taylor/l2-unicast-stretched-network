@@ -1,0 +1,49 @@
+---
+- name: Create l2ext config directory
+  file:
+    path: /etc/l2ext
+    state: directory
+    mode: "0755"
+
+- name: Deploy l2ext configuration
+  template:
+    src: l2ext.conf.j2
+    dest: /etc/l2ext/l2ext.conf
+    mode: "0644"
+
+- name: Deploy persistent bridge setup script
+  template:
+    src: setup-vxlan-bridge-persistent.sh.j2
+    dest: /usr/local/bin/setup-vxlan-bridge.sh
+    mode: "0755"
+
+- name: Deploy bridge systemd service
+  copy:
+    dest: /etc/systemd/system/l2vpn-vsi-bridge.service
+    content: |
+      [Unit]
+      Description=L2 Unicast Stretched Network VXLAN-over-WireGuard Bridge
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/local/bin/setup-vxlan-bridge.sh
+      ExecStop=/bin/bash -c 'ip link del br0 2>/dev/null; ip link del vxlan0 2>/dev/null; ip link del wg0 2>/dev/null'
+
+      [Install]
+      WantedBy=multi-user.target
+    mode: "0644"
+
+- name: Enable bridge service
+  systemd:
+    name: l2vpn-vsi-bridge.service
+    daemon_reload: true
+    enabled: true
+
+- name: Disable cloud-init network config
+  copy:
+    dest: /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
+    content: "network: {config: disabled}\n"
+    mode: "0644"

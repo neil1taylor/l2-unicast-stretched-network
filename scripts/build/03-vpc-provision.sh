@@ -30,6 +30,28 @@ save_state "SUBNET_A_ID" "$SUBNET_A_ID"
 SUBNET_B_ID=$(ic_ensure_subnet "$SUBNET_B_NAME" "$VPC_ID" "$SUBNET_B_CIDR" "$ZONE")
 save_state "SUBNET_B_ID" "$SUBNET_B_ID"
 
+# Public gateway on Subnet B — required for outbound internet (apt, GitHub)
+PGW_NAME="l2ext-pgw"
+PGW_ID=$(ibmcloud is public-gateways --output json 2>/dev/null | jq -r ".[] | select(.name==\"$PGW_NAME\" and .vpc.id==\"$VPC_ID\") | .id" | head -1)
+if [[ -n "$PGW_ID" ]]; then
+  log_info "Public gateway '$PGW_NAME' already exists: $PGW_ID"
+else
+  log_info "Creating public gateway '$PGW_NAME' in zone $ZONE"
+  PGW_ID=$(ibmcloud is public-gateway-create "$PGW_NAME" "$VPC_ID" "$ZONE" --output json 2>/dev/null | jq -r '.id // empty')
+  log_info "Public gateway created: $PGW_ID"
+fi
+save_state "PGW_ID" "$PGW_ID"
+
+# Attach public gateway to Subnet B
+CURRENT_PGW=$(ibmcloud is subnet "$SUBNET_B_ID" --output json 2>/dev/null | jq -r '.public_gateway.id // empty')
+if [[ "$CURRENT_PGW" == "$PGW_ID" ]]; then
+  log_info "Subnet B already has public gateway attached"
+else
+  log_info "Attaching public gateway to Subnet B"
+  ibmcloud is subnet-update "$SUBNET_B_ID" --pgw "$PGW_ID" --output json >/dev/null 2>&1
+  log_info "Public gateway attached to Subnet B"
+fi
+
 log_info "VPC provisioning complete"
 log_info "  VPC:      $VPC_ID"
 log_info "  Subnet A: $SUBNET_A_ID ($SUBNET_A_CIDR)"

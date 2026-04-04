@@ -1,0 +1,44 @@
+---
+# TEE+DROP iptables rules on the secondary NIC (Subnet A).
+# VPC fabric delivers packets for reserved IPs to this NIC.
+# TEE copies each packet to the VMware bridge (192.168.10.253) via br0,
+# then DROP discards the local copy.
+
+- name: Detect secondary interface name (not the primary)
+  shell: "ip -o link show | awk -F': ' '/^[0-9]+: e/{print $2}' | grep -v '{{ bridge_iface }}' | head -1"
+  register: secondary_iface_result
+  changed_when: false
+
+- name: Set secondary interface fact
+  set_fact:
+    secondary_iface: "{{ secondary_iface_result.stdout }}"
+
+- name: Pre-populate ARP for VMware bridge gateway
+  command: ping -c1 -W3 192.168.10.253
+  failed_when: false
+  changed_when: false
+
+- name: Flush existing mangle PREROUTING rules
+  iptables:
+    table: mangle
+    chain: PREROUTING
+    flush: true
+
+- name: Add TEE rules for VMware IPs
+  iptables:
+    table: mangle
+    chain: PREROUTING
+    in_interface: "{{ secondary_iface }}"
+    destination: "{{ item }}"
+    jump: TEE
+    gateway: "192.168.10.253"
+  loop: "{{ tee_drop_ips }}"
+
+- name: Add DROP rules for VMware IPs
+  iptables:
+    table: mangle
+    chain: PREROUTING
+    in_interface: "{{ secondary_iface }}"
+    destination: "{{ item }}"
+    jump: DROP
+  loop: "{{ tee_drop_ips }}"

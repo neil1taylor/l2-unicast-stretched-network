@@ -1,0 +1,28 @@
+#cloud-config
+hostname: ${hostname}
+users:
+  - name: root
+    lock_passwd: false
+    plain_text_passwd: 'Passw0rd!'
+    ssh_authorized_keys:
+      - ${ssh_public_key}
+  - name: ubuntu
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    lock_passwd: false
+    plain_text_passwd: 'Passw0rd!'
+    ssh_authorized_keys:
+      - ${ssh_public_key}
+write_files:
+  - path: /etc/netplan/99-static.yaml
+    content: |
+      network:
+        version: 2
+        ethernets:
+          ens192:
+            addresses:
+              - ${vm_ip}/24
+            gateway4: 192.168.10.1
+            nameservers:
+              addresses: [161.26.0.10, 161.26.0.11]
+runcmd:
+  - netplan apply

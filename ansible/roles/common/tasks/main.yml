@@ -1,0 +1,15 @@
+---
+- name: Install required packages
+  apt:
+    name:
+      - net-tools
+      - tcpdump
+      - arping
+      - bridge-utils
+      - wireguard-tools
+    state: present
+    update_cache: true
+  register: apt_result
+  retries: 3
+  delay: 10
+  until: apt_result is succeeded

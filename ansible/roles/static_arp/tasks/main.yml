@@ -1,0 +1,12 @@
+---
+# Static ARP entries for VPC Subnet A VSI IPs → VPC br0 MAC.
+# Required because proxy_arp doesn't work when ARP arrives and exits
+# on the same interface (br0).
+
+- name: Add static ARP entries
+  command: >
+    ip neigh replace {{ item.ip }} lladdr {{ vpc_br0_mac }}
+    dev {{ static_arp_dev | default('br0') }} nud permanent
+  loop: "{{ static_arp_entries }}"
+  loop_control:
+    label: "{{ item.ip }}"

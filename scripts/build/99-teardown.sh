@@ -241,6 +241,12 @@ if [[ -n "${ACL_ID:-}" ]]; then
     log_warn "Failed to delete network ACL (may already be gone)"
 fi
 
+# Detach public gateway from Subnet B before subnet deletion
+if [[ -n "${SUBNET_B_ID:-}" ]]; then
+  log_info "Detaching public gateway from Subnet B"
+  ibmcloud is subnet-update "$SUBNET_B_ID" --pgw "" --output json >/dev/null 2>&1 || true
+fi
+
 # Delete subnets
 delete_if_exists "subnet" "${SUBNET_A_ID:-}"
 delete_if_exists "subnet" "${SUBNET_B_ID:-}"
@@ -249,6 +255,11 @@ delete_if_exists "subnet" "${SUBNET_B_ID:-}"
 if [[ -n "${SUBNET_A_ID:-}" ]]; then
   log_info "Waiting for subnet deletions..."
   sleep 30
+fi
+
+# Delete public gateway
+if [[ -n "${PGW_ID:-}" ]]; then
+  delete_if_exists "public-gateway" "$PGW_ID"
 fi
 
 # Delete VPC

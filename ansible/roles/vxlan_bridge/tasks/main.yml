@@ -1,0 +1,26 @@
+---
+# Builds VXLAN-over-WireGuard bridge. Uses async because adding the primary NIC
+# to br0 briefly drops SSH on the VPC side.
+
+- name: Deploy VXLAN bridge setup script
+  template:
+    src: setup-vxlan-bridge.sh.j2
+    dest: /usr/local/bin/setup-vxlan-bridge.sh
+    mode: "0755"
+
+- name: Run bridge setup (async — SSH drops during bridge formation)
+  shell: /usr/local/bin/setup-vxlan-bridge.sh
+  async: 120
+  poll: 0
+  register: bridge_job
+
+- name: Wait for SSH to recover
+  wait_for_connection:
+    delay: 15
+    timeout: 120
+
+- name: Verify bridge setup completed
+  shell: cat /tmp/vxlan-bridge-done
+  register: bridge_result
+  failed_when: "'Bridge setup complete' not in bridge_result.stdout"
+  changed_when: false

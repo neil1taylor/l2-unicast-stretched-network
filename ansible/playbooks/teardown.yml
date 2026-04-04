@@ -1,0 +1,62 @@
+---
+# Reverse on-host configuration before terraform destroy.
+# Stops services and tears down bridge/VXLAN/WireGuard on both sides.
+
+- name: Teardown VPC L2 VPN VSI
+  hosts: vpc_l2vpn_vsi
+  become: true
+  tasks:
+    - name: Stop and disable route daemon
+      systemd:
+        name: l2vpn-route-daemon
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    - name: Stop and disable bridge service
+      systemd:
+        name: l2vpn-vsi-bridge
+        state: stopped
+        enabled: false
+      failed_when: false
+
+    - name: Flush iptables mangle PREROUTING
+      iptables:
+        table: mangle
+        chain: PREROUTING
+        flush: true
+      failed_when: false
+
+    - name: Remove bridge
+      command: "{{ item }}"
+      loop:
+        - ip link set br0 down
+        - ip link del br0
+      failed_when: false
+
+    - name: Remove VXLAN
+      command: ip link del vxlan0
+      failed_when: false
+
+    - name: Remove WireGuard
+      command: ip link del wg0
+      failed_when: false
+
+- name: Teardown VMware L2 VPN Host
+  hosts: vmware_l2vpn_host
+  become: true
+  tasks:
+    - name: Remove bridge
+      command: "{{ item }}"
+      loop:
+        - ip link set br0 down
+        - ip link del br0
+      failed_when: false
+
+    - name: Remove VXLAN
+      command: ip link del vxlan0
+      failed_when: false
+
+    - name: Remove WireGuard
+      command: ip link del wg0
+      failed_when: false
