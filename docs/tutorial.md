@@ -100,7 +100,7 @@ JUMBO_FRAMES="false"
 **What this does:** Creates an SSH key pair (`state/l2ext_key`) that will be used for all VSI and VMware host access.
 
 ```bash
-bash scripts/build/01-generate-ssh-key.sh
+bash scripts/build/02-generate-ssh-key.sh
 ```
 
 **Expected output:**
@@ -127,7 +127,7 @@ You should see both files. The private key should be `600` permissions.
 This is the longest step. It downloads an OVA, deploys three VMs, and waits for them to boot.
 
 ```bash
-bash scripts/build/02-setup-vmware.sh
+bash scripts/build/01-setup-vmware.sh
 ```
 
 **Expected output (key lines):**
@@ -191,7 +191,7 @@ ibmcloud is subnets | grep l2ext-subnet
 **What this does:** Adds the VPC to the existing Transit Gateway (`tgw-de`) with prefix filters. A deny-by-default filter with an explicit permit for Subnet B (192.168.20.0/24) ensures only the transit subnet is advertised — not the overlapping workload subnet.
 
 ```bash
-bash scripts/build/03a-tgw-connection.sh
+bash scripts/build/04-tgw-connection.sh
 ```
 
 **Expected output:**
@@ -214,7 +214,7 @@ ibmcloud tg connections tgw-de --output json | jq '.[] | select(.name | contains
 **What this does:** Creates a named security group (`l2ext-sg`) and adds inbound rules to allow WireGuard (UDP 51820) from the VMware host, ICMP for testing, and TCP/UDP from VPC CIDRs. Must run before the VSI provisioning step so the VSI can be assigned to this SG.
 
 ```bash
-bash scripts/build/06-security-groups.sh
+bash scripts/build/05-security-groups.sh
 ```
 
 **Expected output:**
@@ -239,7 +239,7 @@ ibmcloud is security-group l2ext-sg --output json | jq '.id'
 **What this does:** Creates the L2 VPN VSI on Subnet B. This is the VPC-side bridge endpoint — all traffic between VPC and VMware flows through it. Also enables IP spoofing on the VNI (required for forwarding bridged frames with non-VSI source IPs). Also serves as the SSH jump host for reaching VMware.
 
 ```bash
-bash scripts/build/04-l2vpn-vsi-provision.sh
+bash scripts/build/06-l2vpn-vsi-provision.sh
 ```
 
 **Expected output:**
@@ -269,7 +269,7 @@ Should return the VSI hostname. If SSH times out, check your VPN connection.
 **What this does:** Creates an IBM Cloud Trusted Profile bound to the L2 VPN VSI. This lets the route daemon (deployed later) authenticate to the VPC API using instance identity — no API key stored on the VSI. Also enables the metadata service on the VSI.
 
 ```bash
-bash scripts/build/05-trusted-profile.sh
+bash scripts/build/07-trusted-profile.sh
 ```
 
 **Expected output:**
@@ -286,7 +286,7 @@ bash scripts/build/05-trusted-profile.sh
 ibmcloud iam trusted-profiles | grep l2vpn-route-daemon
 ```
 
-**If it fails:** The most common issue is that the L2 VPN VSI ID in `state/resources.env` doesn't match a real instance. Re-run script 04 if the VSI was deleted and recreated.
+**If it fails:** The most common issue is that the L2 VPN VSI ID in `state/resources.env` doesn't match a real instance. Re-run script 06 if the VSI was deleted and recreated.
 
 ---
 
@@ -295,7 +295,7 @@ ibmcloud iam trusted-profiles | grep l2vpn-route-daemon
 **What this does:** Creates an egress custom route on Subnet A: `0.0.0.0/0 → L2 VPN VSI`. This steers all traffic from Subnet A VSIs through the L2 VPN VSI, which bridges it to VMware. The NSX T1 gateway (192.168.10.1) becomes the default gateway for the entire stretched segment.
 
 ```bash
-bash scripts/build/07-custom-routes.sh
+bash scripts/build/08-custom-routes.sh
 ```
 
 **Expected output:**
@@ -317,7 +317,7 @@ ibmcloud is vpc-routing-table-routes l2ext-vpc l2ext-egress-rt --output json | j
 ```
 The subnet should show routing table `l2ext-egress-rt`, and the route should show `l2ext-egress-via-l2vpn: 0.0.0.0/0 → 192.168.20.4`.
 
-**If it fails:** Check that `L2VPN_PRIVATE_IP` is set in `state/resources.env` (from step 04). If the L2 VPN VSI was recreated with a different IP, re-run this script to update the route's next hop.
+**If it fails:** Check that `L2VPN_PRIVATE_IP` is set in `state/resources.env` (from step 06). If the L2 VPN VSI was recreated with a different IP, re-run this script to update the route's next hop.
 
 ---
 
@@ -326,7 +326,7 @@ The subnet should show routing table `l2ext-egress-rt`, and the route should sho
 **What this does:** Creates test VSIs on Subnet A (l2ext-test-vsi-1, l2ext-test-vsi-2). These are used to verify the stretched network works — they simulate workload VSIs that have migrated from VMware to VPC.
 
 ```bash
-bash scripts/build/08-test-vsi-provision.sh
+bash scripts/build/09-test-vsi-provision.sh
 ```
 
 **Expected output:**
@@ -347,14 +347,14 @@ ssh -i state/l2ext_key ubuntu@$(grep TEST_VSI_2_IP state/resources.env | cut -d=
 ```
 
 **If it fails:**
-- **Instance creation fails:** Same causes as step 04 — check the image name and profile exist in your region.
-- **SSH times out:** The test VSIs are on Subnet A (192.168.10.0/24). Until the tunnel is configured (steps 09-10), you can only reach them via VPN if your VPN routes include that subnet. SSH access through the bridge becomes available after Phase 3.
+- **Instance creation fails:** Same causes as step 06 — check the image name and profile exist in your region.
+- **SSH times out:** The test VSIs are on Subnet A (192.168.10.0/24). Until the tunnel is configured (steps 10-11), you can only reach them via VPN if your VPN routes include that subnet. SSH access through the bridge becomes available after Phase 3.
 
 ---
 
 ## Phase 4: Tunnel Configuration
 
-This is where the L2 bridge gets built. These scripts must run in order — script 10 needs the WireGuard public key generated by script 09.
+This is where the L2 bridge gets built. These scripts must run in order — script 11 needs the WireGuard public key generated by script 10.
 
 ### Step 9: Configure L2 VPN VSI
 
@@ -367,7 +367,7 @@ This is where the L2 bridge gets built. These scripts must run in order — scri
 6. Configures TEE+DROP iptables rules for VSI→VM traffic
 
 ```bash
-bash scripts/build/09-configure-l2vpn-vsi.sh
+bash scripts/build/10-configure-l2vpn-vsi.sh
 ```
 
 **Expected output (key lines):**
@@ -378,7 +378,7 @@ bash scripts/build/09-configure-l2vpn-vsi.sh
 [INFO]  L2 VPN VSI configuration complete
 [INFO]    WireGuard: 192.168.20.4 → 192.168.2.12 (port 51820)
 [INFO]    VXLAN: 172.16.255.1 → 172.16.255.2 (VNI 100, MTU 8800, over WireGuard)
-[INFO]  VPC WireGuard public key (needed for script 10):
+[INFO]  VPC WireGuard public key (needed for script 11):
 [INFO]    c5upoyGN...
 ```
 
@@ -410,7 +410,7 @@ ssh -i state/l2ext_key ubuntu@192.168.20.4 "ip route show | grep '/32 via'"
 5. Disables ICMP redirects
 
 ```bash
-bash scripts/build/10-configure-vmware-tunnel.sh
+bash scripts/build/11-configure-vmware-tunnel.sh
 ```
 
 **Expected output (key lines):**
@@ -432,8 +432,8 @@ ssh -i state/l2ext_key ubuntu@192.168.20.4 "ping -c 3 192.168.10.50"
 Both should show 0% packet loss. If the WireGuard ping fails but the tunnel was UP, check that the Transit Gateway is routing 192.168.2.0/24 correctly.
 
 **If it fails:**
-- **SSH to VMware fails:** The script connects via jump host (`-J ubuntu@192.168.20.4`). Make sure the WireGuard tunnel from step 09 is up and 192.168.2.12 is reachable from the L2 VPN VSI.
-- **WireGuard tunnel not UP:** Check that security group allows UDP 51820 inbound (step 06). Verify the VMware host firewall isn't blocking it.
+- **SSH to VMware fails:** The script connects via jump host (`-J ubuntu@192.168.20.4`). Make sure the WireGuard tunnel from step 10 is up and 192.168.2.12 is reachable from the L2 VPN VSI.
+- **WireGuard tunnel not UP:** Check that security group allows UDP 51820 inbound (step 05). Verify the VMware host firewall isn't blocking it.
 - **Bridge ping fails:** WireGuard may be up but VXLAN is misconfigured. Check `bridge fdb show dev vxlan0` on both sides.
 
 ---
@@ -521,7 +521,7 @@ ssh -i state/l2ext_key ubuntu@192.168.20.4 "sudo systemctl stop l2vpn-route-daem
 # Remove bridge and WireGuard on VMware side (via jump host)
 ssh -i state/l2ext_key -J ubuntu@192.168.20.4 ubuntu@192.168.2.12 "sudo ip link del br0; sudo ip link del wg0"
 ```
-Then re-run scripts 09 and 10 to rebuild.
+Then re-run scripts 10 and 11 to rebuild.
 
 **Tear down VPC only (keep VMware):**
 ```bash
@@ -550,9 +550,9 @@ If you stopped partway through (e.g., closed your terminal), you can resume from
 # Check what's been created
 cat state/resources.env
 
-# Resume from step 6 (for example)
-bash scripts/build/06-security-groups.sh
-bash scripts/build/07-custom-routes.sh
+# Resume from step 5 (for example)
+bash scripts/build/05-security-groups.sh
+bash scripts/build/06-l2vpn-vsi-provision.sh
 # ... continue from here
 ```
 
@@ -561,8 +561,8 @@ bash scripts/build/07-custom-routes.sh
 **WireGuard tunnel went down:**
 ```bash
 # Re-run tunnel configuration on both sides
-bash scripts/build/09-configure-l2vpn-vsi.sh
-bash scripts/build/10-configure-vmware-tunnel.sh
+bash scripts/build/10-configure-l2vpn-vsi.sh
+bash scripts/build/11-configure-vmware-tunnel.sh
 ```
 
 **Route daemon stopped:**

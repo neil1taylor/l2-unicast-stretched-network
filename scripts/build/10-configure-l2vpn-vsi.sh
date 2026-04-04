@@ -244,7 +244,7 @@ log_info "Deploying /32 route reconciliation daemon"
 GATEWAY=$(echo "${L2VPN_PRIVATE_IP}" | sed 's/\.[0-9]*$/.1/')
 
 if [[ -z "${TRUSTED_PROFILE_ID:-}" ]]; then
-  log_error "TRUSTED_PROFILE_ID not set — run scripts/build/05-trusted-profile.sh first"
+  log_error "TRUSTED_PROFILE_ID not set — run scripts/build/07-trusted-profile.sh first"
   exit 1
 fi
 
@@ -332,5 +332,5 @@ log_info "  Bridge: br0 = ${VSI_IFACE} + vxlan0 (VNI MAC)"
 log_info "  ARP suppression: enabled"
 log_info "  TEE+DROP: ${SECONDARY_IFACE} → br0/vxlan0 for VMware IPs"
 log_info ""
-log_info "VPC WireGuard public key (needed for script 07):"
+log_info "VPC WireGuard public key (needed for script 11):"
 log_info "  ${VPC_PUBKEY}"

@@ -173,7 +173,7 @@ if [[ -f "$SSH_KEY" ]]; then
     check_warn "SSH key permissions are $perms — should be 600 (run: chmod 600 state/l2ext_key)"
   fi
 else
-  check_warn "SSH key not found — run: bash scripts/build/01-generate-ssh-key.sh"
+  check_warn "SSH key not found — run: bash scripts/build/02-generate-ssh-key.sh"
 fi
 
 # ═══════════════════════════════════════════════════

@@ -67,7 +67,7 @@ else
     "{\"name\": \"l2ext-subnet-a-attachment\", \"virtual_network_interface\": {\"id\": \"${SECONDARY_VNI_ID}\"}}" >/dev/null
   log_info "Attached secondary NIC to VSI — waiting for attachment to settle"
   # Poll for attachment to appear (replaces hardcoded sleep 15)
-  local attempts=0
+  attempts=0
   while (( attempts < 12 )); do
     if vpc_api GET "/v1/instances/${L2VPN_VSI_ID}/network_attachments" 2>/dev/null | \
        jq -e '.network_attachments[] | select(.name=="l2ext-subnet-a-attachment")' >/dev/null 2>&1; then

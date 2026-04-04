@@ -2,7 +2,7 @@
 # Route reconciliation daemon for L2 VPN VSI.
 # Polls VPC API for Subnet A VSIs and maintains /32 return routes.
 # Authenticates via IBM Cloud Trusted Profile (instance identity).
-# Deployed to /usr/local/bin/l2vpn-route-daemon.sh by script 06.
+# Deployed to /usr/local/bin/l2vpn-route-daemon.sh by script 10.
 
 set -u
 

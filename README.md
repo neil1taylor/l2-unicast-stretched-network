@@ -44,20 +44,21 @@ VPC Subnet B (192.168.20.0/24)             VMware (192.168.10.0/24)
 
 ```bash
 # 1. VMware setup
-bash scripts/build/02-setup-vmware.sh
+bash scripts/build/01-setup-vmware.sh
 
 # 2. Generate SSH key and provision VPC
-bash scripts/build/01-generate-ssh-key.sh
+bash scripts/build/02-generate-ssh-key.sh
 bash scripts/build/03-vpc-provision.sh
-bash scripts/build/04-l2vpn-vsi-provision.sh
-bash scripts/build/05-trusted-profile.sh
-bash scripts/build/06-security-groups.sh
-bash scripts/build/07-custom-routes.sh
-bash scripts/build/08-test-vsi-provision.sh
+bash scripts/build/04-tgw-connection.sh
+bash scripts/build/05-security-groups.sh
+bash scripts/build/06-l2vpn-vsi-provision.sh
+bash scripts/build/07-trusted-profile.sh
+bash scripts/build/08-custom-routes.sh
+bash scripts/build/09-test-vsi-provision.sh
 
 # 3. Configure WireGuard + VXLAN bridges (run in order)
-bash scripts/build/09-configure-l2vpn-vsi.sh
-bash scripts/build/10-configure-vmware-tunnel.sh
+bash scripts/build/10-configure-l2vpn-vsi.sh
+bash scripts/build/11-configure-vmware-tunnel.sh
 
 # 4. Test
 bash scripts/test/run-all.sh
@@ -94,19 +95,20 @@ This eliminates the MTU penalty from tunnel encapsulation (inner MTU goes from 1
 
 | Script | Purpose |
 |--------|---------|
-| `01-generate-ssh-key.sh` | Generate SSH key pair for VSI access |
-| `02-setup-vmware.sh` | NSX T1 gateway, segments, MAC discovery profile, OVA deploy, VMs |
+| `01-setup-vmware.sh` | NSX T1 gateway, segments, MAC discovery profile, OVA deploy, VMs |
+| `02-generate-ssh-key.sh` | Generate SSH key pair for VSI access |
 | `03-vpc-provision.sh` | VPC, subnets, SSH key upload |
-| `04-l2vpn-vsi-provision.sh` | L2 VPN VSI on Subnet B, enable IP spoofing |
-| `05-trusted-profile.sh` | Trusted profile for route daemon (instance identity auth, no API key on VSI) |
-| `06-security-groups.sh` | Security group rules (WireGuard UDP, ICMP, VPC CIDRs) |
-| `07-custom-routes.sh` | Egress custom route on Subnet A (`0.0.0.0/0 → L2 VPN VSI`) |
-| `08-test-vsi-provision.sh` | Test VSIs on Subnet A |
-| `09-configure-l2vpn-vsi.sh` | WireGuard + VXLAN bridge on L2 VPN VSI, deploy route daemon |
-| `10-configure-vmware-tunnel.sh` | WireGuard + VXLAN bridge on VMware L2 VPN Host, static ARP entries |
+| `04-tgw-connection.sh` | Add VPC to Transit Gateway with prefix filters |
+| `05-security-groups.sh` | Security group rules (WireGuard UDP, ICMP, VPC CIDRs) |
+| `06-l2vpn-vsi-provision.sh` | L2 VPN VSI on Subnet B, enable IP spoofing |
+| `07-trusted-profile.sh` | Trusted profile for route daemon (instance identity auth, no API key on VSI) |
+| `08-custom-routes.sh` | Egress custom route on Subnet A (`0.0.0.0/0 → L2 VPN VSI`) |
+| `09-test-vsi-provision.sh` | Test VSIs on Subnet A |
+| `10-configure-l2vpn-vsi.sh` | WireGuard + VXLAN bridge on L2 VPN VSI, deploy route daemon |
+| `11-configure-vmware-tunnel.sh` | WireGuard + VXLAN bridge on VMware L2 VPN Host, static ARP entries |
 | `99-teardown.sh` | Delete all resources in reverse dependency order |
 
-### Daemon (deployed to L2 VPN VSI by script 09)
+### Daemon (deployed to L2 VPN VSI by script 10)
 
 | File | Purpose |
 |------|---------|

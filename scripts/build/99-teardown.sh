@@ -260,27 +260,27 @@ if [[ -n "${SSH_KEY_ID:-}" ]]; then
   ibmcloud is key-delete "$SSH_KEY_ID" --force 2>/dev/null || true
 fi
 
-# Delete resource group (poll until empty, then delete)
-log_info "Waiting for resource group '$RESOURCE_GROUP' to drain..."
+# Delete resource group (poll until empty or only ghost VPC records remain)
+# Delete resource group — poll until deletion succeeds
+# IBM Cloud keeps stale resource controller records for deleted VPC resources
+# which block group deletion until the platform reconciles them.
+log_info "Deleting resource group '$RESOURCE_GROUP'..."
 RG_MAX_ATTEMPTS=20
 RG_WAIT_SECS=30
+rg_deleted=false
 for (( i=1; i<=RG_MAX_ATTEMPTS; i++ )); do
-  remaining=$(ibmcloud resource service-instances --type all -g "$RESOURCE_GROUP" --output json 2>/dev/null | jq 'length' 2>/dev/null)
-  if [[ "${remaining:-0}" -eq 0 ]]; then
-    log_info "Resource group is empty — deleting '$RESOURCE_GROUP'"
-    if ibmcloud resource group-delete "$RESOURCE_GROUP" --force 2>/dev/null; then
-      log_info "Resource group deleted"
-    else
-      log_warn "Failed to delete resource group"
-    fi
+  if ibmcloud resource group-delete "$RESOURCE_GROUP" --force 2>/dev/null; then
+    log_info "Resource group deleted"
+    rg_deleted=true
     break
   fi
-  log_info "Resource group still has $remaining resource(s) — waiting ${RG_WAIT_SECS}s (attempt $i/$RG_MAX_ATTEMPTS)"
+  remaining=$(ibmcloud resource service-instances --type all -g "$RESOURCE_GROUP" --output json 2>/dev/null | jq 'length' 2>/dev/null) || true
+  log_info "Resource group has ${remaining:-?} stale record(s) — waiting for IBM Cloud to reconcile (attempt $i/$RG_MAX_ATTEMPTS, ${RG_WAIT_SECS}s)"
   sleep "$RG_WAIT_SECS"
 done
-if [[ "${remaining:-0}" -gt 0 ]]; then
-  log_warn "Resource group '$RESOURCE_GROUP' still has $remaining resource(s) after $(( RG_MAX_ATTEMPTS * RG_WAIT_SECS ))s — skipping deletion"
-  ibmcloud resource service-instances --type all -g "$RESOURCE_GROUP" 2>/dev/null || true
+if [[ "$rg_deleted" != "true" ]]; then
+  log_warn "Resource group '$RESOURCE_GROUP' could not be deleted after $(( RG_MAX_ATTEMPTS * RG_WAIT_SECS ))s"
+  log_warn "Stale records will reconcile automatically — retry: ibmcloud resource group-delete $RESOURCE_GROUP --force"
 fi
 
 # Clean up state

@@ -11,7 +11,7 @@
 #   vxlan0 (172.16.255.2→.1) ─────────┘
 #     └── over wg0 (192.168.2.12 → L2VPN_PRIVATE_IP, encrypted UDP via TGW)
 #
-# Must run AFTER script 06 (needs VPC WireGuard public key from state).
+# Must run AFTER script 10 (needs VPC WireGuard public key from state).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../lib/common.sh"
@@ -107,7 +107,7 @@ run_on_vsi "$L2VPN_PRIVATE_IP" "
     persistent-keepalive 25
 "
 
-# Update persistence config with real peer info (was PENDING during script 09)
+# Update persistence config with real peer info (was PENDING during script 10)
 run_on_vsi "$L2VPN_PRIVATE_IP" "
   sed -i 's|^WG_PEER_PUBKEY=.*|WG_PEER_PUBKEY=${VMW_PUBKEY}|' /etc/l2ext/l2ext.conf
   sed -i 's|^WG_PEER_ENDPOINT=.*|WG_PEER_ENDPOINT=${VMWARE_L2VPN_HOST_IP}:${WG_PORT}|' /etc/l2ext/l2ext.conf

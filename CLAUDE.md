@@ -64,21 +64,21 @@ Management VPN is `roks-virt-vpn-server` on `vpc-eu-de-roks` (separate VPC, same
 
 ```bash
 # 1. VMware setup
-bash scripts/build/02-setup-vmware.sh
+bash scripts/build/01-setup-vmware.sh
 
 # 2. Generate SSH key and provision VPC
-bash scripts/build/01-generate-ssh-key.sh
+bash scripts/build/02-generate-ssh-key.sh
 bash scripts/build/03-vpc-provision.sh
-bash scripts/build/03a-tgw-connection.sh
-bash scripts/build/06-security-groups.sh
-bash scripts/build/04-l2vpn-vsi-provision.sh
-bash scripts/build/05-trusted-profile.sh
-bash scripts/build/07-custom-routes.sh
-bash scripts/build/08-test-vsi-provision.sh
+bash scripts/build/04-tgw-connection.sh
+bash scripts/build/05-security-groups.sh
+bash scripts/build/06-l2vpn-vsi-provision.sh
+bash scripts/build/07-trusted-profile.sh
+bash scripts/build/08-custom-routes.sh
+bash scripts/build/09-test-vsi-provision.sh
 
 # 3. Configure WireGuard + VXLAN bridges (run in order)
-bash scripts/build/09-configure-l2vpn-vsi.sh
-bash scripts/build/10-configure-vmware-tunnel.sh
+bash scripts/build/10-configure-l2vpn-vsi.sh
+bash scripts/build/11-configure-vmware-tunnel.sh
 
 # 4. Test
 bash scripts/test/run-all.sh
