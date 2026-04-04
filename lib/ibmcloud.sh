@@ -253,7 +253,7 @@ ic_wait_running() {
 
   log_info "Waiting for instance $instance_id to reach 'running' (timeout: ${timeout}s)"
   while (( elapsed < timeout )); do
-    status=$(ibmcloud is instance "$instance_id" --output json 2>/dev/null | jq -r '.status')
+    status=$(ibmcloud is instance "$instance_id" --output json 2>/dev/null | jq -r '.status' 2>/dev/null) || status=""
     if [[ "$status" == "running" ]]; then
       log_info "Instance $instance_id is running"
       return 0
@@ -269,13 +269,25 @@ ic_wait_running() {
 # Get primary NIC ID for an instance
 ic_get_nic_id() {
   local instance_id="$1"
-  ibmcloud is instance-network-interfaces "$instance_id" --output json 2>/dev/null | jq -r '.[0].id'
+  local result
+  result=$(ibmcloud is instance-network-interfaces "$instance_id" --output json 2>/dev/null | jq -r '.[0].id' 2>/dev/null) || true
+  if [[ -z "$result" || "$result" == "null" ]]; then
+    log_error "Failed to get NIC ID for instance $instance_id"
+    return 1
+  fi
+  echo "$result"
 }
 
 # Get primary private IP for an instance
 ic_get_private_ip() {
   local instance_id="$1"
-  ibmcloud is instance "$instance_id" --output json 2>/dev/null | jq -r '.primary_network_interface.primary_ip.address'
+  local result
+  result=$(ibmcloud is instance "$instance_id" --output json 2>/dev/null | jq -r '.primary_network_interface.primary_ip.address' 2>/dev/null) || true
+  if [[ -z "$result" || "$result" == "null" ]]; then
+    log_error "Failed to get private IP for instance $instance_id"
+    return 1
+  fi
+  echo "$result"
 }
 
 # Enable IP spoofing on a VNI (virtual network interface)
