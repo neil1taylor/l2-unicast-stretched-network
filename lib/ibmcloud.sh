@@ -113,8 +113,11 @@ _ic_poll_by_name() {
 # Login to IBM Cloud
 ic_login() {
   log_info "Logging into IBM Cloud (region: $REGION)"
+  # Disable interactive update prompt — it breaks non-interactive commands
+  ibmcloud config --check-version=false 2>/dev/null || true
   ibmcloud login --apikey "$IC_API_KEY" -r "$REGION" -g "$RESOURCE_GROUP" -q 2>/dev/null || \
     ibmcloud login --apikey "$IC_API_KEY" -r "$REGION" -q
+
   # Create resource group if it doesn't exist yet
   if ! ibmcloud resource groups --output json 2>/dev/null | jq -e ".[] | select(.name==\"$RESOURCE_GROUP\")" >/dev/null 2>&1; then
     log_info "Creating resource group '$RESOURCE_GROUP'"
