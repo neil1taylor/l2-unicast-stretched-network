@@ -3,6 +3,7 @@
 
 SSH_KEY_PATH="${PROJECT_ROOT}/state/l2ext_key"
 SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o LogLevel=ERROR"
+REPO_RAW_URL="https://raw.githubusercontent.com/neil1taylor/l2-unicast-stretched-network/main"
 
 # Run command on a VPC VSI via SSH (as root via sudo)
 run_on_vsi() {
@@ -17,6 +18,12 @@ scp_to_vsi() {
   local ip="$1" local_path="$2" remote_path="$3"
   # shellcheck disable=SC2086
   scp $SSH_OPTS -i "$SSH_KEY_PATH" "$local_path" ubuntu@"$ip":"$remote_path"
+}
+
+# Download a repo file directly to a VPC VSI
+download_to_vsi() {
+  local ip="$1" repo_path="$2" remote_path="$3"
+  run_on_vsi "$ip" "curl -fsSL '${REPO_RAW_URL}/${repo_path}' -o '${remote_path}'"
 }
 
 # Run command on VMware L2 VPN Host (via L2 VPN VSI — Mac can't reach

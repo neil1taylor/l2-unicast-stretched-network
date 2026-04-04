@@ -220,9 +220,8 @@ BRIDGESCRIPT
 "
 
 # Deploy systemd unit
-scp_to_vsi "$L2VPN_PRIVATE_IP" "${SCRIPT_DIR}/l2vpn-vsi-bridge.service" "/tmp/l2vpn-vsi-bridge.service"
+download_to_vsi "$L2VPN_PRIVATE_IP" "scripts/build/l2vpn-vsi-bridge.service" "/etc/systemd/system/l2vpn-vsi-bridge.service"
 run_on_vsi "$L2VPN_PRIVATE_IP" "
-  mv /tmp/l2vpn-vsi-bridge.service /etc/systemd/system/l2vpn-vsi-bridge.service
   systemctl daemon-reload
   systemctl enable l2vpn-vsi-bridge.service
 "
@@ -260,16 +259,12 @@ CONF
 "
 
 # Deploy daemon script
-scp_to_vsi "$L2VPN_PRIVATE_IP" "${SCRIPT_DIR}/l2vpn-route-daemon.sh" "/tmp/l2vpn-route-daemon.sh"
-run_on_vsi "$L2VPN_PRIVATE_IP" "
-  mv /tmp/l2vpn-route-daemon.sh /usr/local/bin/l2vpn-route-daemon.sh
-  chmod +x /usr/local/bin/l2vpn-route-daemon.sh
-"
+download_to_vsi "$L2VPN_PRIVATE_IP" "scripts/build/l2vpn-route-daemon.sh" "/usr/local/bin/l2vpn-route-daemon.sh"
+run_on_vsi "$L2VPN_PRIVATE_IP" "chmod +x /usr/local/bin/l2vpn-route-daemon.sh"
 
 # Deploy and enable systemd unit
-scp_to_vsi "$L2VPN_PRIVATE_IP" "${SCRIPT_DIR}/l2vpn-route-daemon.service" "/tmp/l2vpn-route-daemon.service"
+download_to_vsi "$L2VPN_PRIVATE_IP" "scripts/build/l2vpn-route-daemon.service" "/etc/systemd/system/l2vpn-route-daemon.service"
 run_on_vsi "$L2VPN_PRIVATE_IP" "
-  mv /tmp/l2vpn-route-daemon.service /etc/systemd/system/l2vpn-route-daemon.service
   systemctl daemon-reload
   systemctl enable l2vpn-route-daemon
   systemctl restart l2vpn-route-daemon
