@@ -135,7 +135,7 @@ ic_ensure_vpc() {
     log_info "VPC '$name' already exists: $vpc_id"
   else
     log_info "Creating VPC '$name'"
-    vpc_id=$(ibmcloud is vpc-create "$name" --output json 2>&1 | jq -r '.id // empty')
+    vpc_id=$(ibmcloud is vpc-create "$name" --output json 2>/dev/null | jq -r '.id // empty')
     if [[ -z "$vpc_id" ]]; then
       vpc_id=$(_ic_poll_by_name \
         "ibmcloud is vpcs --output json" \
@@ -159,7 +159,7 @@ ic_ensure_subnet() {
     log_info "Subnet '$name' already exists: $subnet_id"
   else
     log_info "Creating subnet '$name' ($cidr) in zone $zone"
-    subnet_id=$(ibmcloud is subnet-create "$name" "$vpc_id" --zone "$zone" --ipv4-cidr-block "$cidr" --output json 2>&1 | jq -r '.id // empty')
+    subnet_id=$(ibmcloud is subnet-create "$name" "$vpc_id" --zone "$zone" --ipv4-cidr-block "$cidr" --output json 2>/dev/null | jq -r '.id // empty')
     if [[ -z "$subnet_id" ]]; then
       subnet_id=$(_ic_poll_by_name \
         "ibmcloud is subnets --output json" \
@@ -182,7 +182,7 @@ ic_ensure_ssh_key() {
     log_info "SSH key '$name' already exists: $key_id"
   else
     log_info "Uploading SSH key '$name'"
-    key_id=$(ibmcloud is key-create "$name" @"$pub_key_file" --output json 2>&1 | jq -r '.id // empty')
+    key_id=$(ibmcloud is key-create "$name" @"$pub_key_file" --output json 2>/dev/null | jq -r '.id // empty')
     if [[ -z "$key_id" ]]; then
       key_id=$(_ic_poll_by_name \
         "ibmcloud is keys --output json" \
@@ -229,7 +229,7 @@ ic_ensure_instance() {
     fi
     # shellcheck disable=SC2086
     instance_id=$(ibmcloud is instance-create "$name" "$vpc_id" "$zone" "$profile" "$subnet_id" \
-      --image "$image_id" --keys "$key_id" $sg_args --output json 2>&1 | jq -r '.id // empty')
+      --image "$image_id" --keys "$key_id" $sg_args --output json 2>/dev/null | jq -r '.id // empty')
     if [[ -z "$instance_id" ]]; then
       # Fallback: JSON parse failed, poll by name
       instance_id=$(_ic_poll_by_name \
@@ -366,7 +366,7 @@ ic_ensure_sg() {
     log_info "Security group '$name' already exists: $sg_id"
   else
     log_info "Creating security group '$name'"
-    sg_id=$(ibmcloud is security-group-create "$name" "$vpc_id" --output json 2>&1 | jq -r '.id // empty')
+    sg_id=$(ibmcloud is security-group-create "$name" "$vpc_id" --output json 2>/dev/null | jq -r '.id // empty')
     if [[ -z "$sg_id" ]]; then
       sg_id=$(_ic_poll_by_name \
         "ibmcloud is security-groups --output json" \
@@ -383,6 +383,11 @@ ic_ensure_sg() {
 ic_ensure_sg_rule() {
   local sg_id="$1" direction="$2" protocol="$3" remote="$4"
   local existing
+
+  # Map convenience alias to valid CLI protocol
+  if [[ "$protocol" == "icmp_tcp_udp" ]]; then
+    protocol="all"
+  fi
 
   existing=$(ibmcloud is security-group-rules "$sg_id" --output json 2>/dev/null | \
     jq -r "[.[] | select(.direction==\"$direction\" and .protocol==\"$protocol\" and .remote.cidr_block==\"$remote\")] | length")
