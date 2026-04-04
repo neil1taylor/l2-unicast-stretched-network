@@ -260,7 +260,6 @@ if [[ -n "${SSH_KEY_ID:-}" ]]; then
   ibmcloud is key-delete "$SSH_KEY_ID" --force 2>/dev/null || true
 fi
 
-# Delete resource group (poll until empty or only ghost VPC records remain)
 # Delete resource group — poll until deletion succeeds
 # IBM Cloud keeps stale resource controller records for deleted VPC resources
 # which block group deletion until the platform reconciles them.
