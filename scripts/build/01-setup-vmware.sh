@@ -55,7 +55,7 @@ log_info "Datacenter: $GOVC_DATACENTER"
 # Step 1a: Create NSX-T T1 gateway connected to T0
 # ═══════════════════════════════════════════════════
 log_info "Checking for existing T1 gateway '$NSX_T1_GATEWAY'"
-T1_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-1s/${NSX_T1_GATEWAY}" 2>/dev/null | jq -r '.id // empty')
+T1_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-1s/${NSX_T1_GATEWAY}" 2>/dev/null | jq -r '.id // empty' || true)
 
 if [[ -n "$T1_EXISTS" ]]; then
   log_info "T1 gateway '$NSX_T1_GATEWAY' already exists"
@@ -85,7 +85,7 @@ fi
 # so the T0 SR on the edge can route north-south traffic to the T1's segments.
 # Without this, the T1 is distributed-only and traffic from TGW cannot reach VMs.
 log_info "Ensuring locale service on T1 '$NSX_T1_GATEWAY'"
-T1_LS_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-1s/${NSX_T1_GATEWAY}/locale-services/${NSX_T1_GATEWAY}-SR" 2>/dev/null | jq -r '.id // empty')
+T1_LS_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-1s/${NSX_T1_GATEWAY}/locale-services/${NSX_T1_GATEWAY}-SR" 2>/dev/null | jq -r '.id // empty' || true)
 
 if [[ -n "$T1_LS_EXISTS" ]]; then
   log_info "Locale service '${NSX_T1_GATEWAY}-SR' already exists"
@@ -112,7 +112,7 @@ fi
 # ═══════════════════════════════════════════════════
 T1_FW_POLICY="${NSX_T1_GATEWAY}-allow"
 log_info "Ensuring gateway firewall policy '$T1_FW_POLICY' on T1"
-T1_FW_EXISTS=$(nsx_api GET "/policy/api/v1/infra/domains/default/gateway-policies/${T1_FW_POLICY}" 2>/dev/null | jq -r '.id // empty')
+T1_FW_EXISTS=$(nsx_api GET "/policy/api/v1/infra/domains/default/gateway-policies/${T1_FW_POLICY}" 2>/dev/null | jq -r '.id // empty' || true)
 
 if [[ -n "$T1_FW_EXISTS" ]]; then
   log_info "T1 gateway firewall policy '$T1_FW_POLICY' already exists"
@@ -179,7 +179,7 @@ else
     # Private SNAT: segment → IBM private network (10.0.0.0/8) via BCR private uplinks
     # Scoped to private uplinks so TGW/GRE traffic is not SNATed
     RULE_ID="l2ext-${seg_name}-private-10-snat"
-    RULE_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" 2>/dev/null | jq -r '.id // empty')
+    RULE_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" 2>/dev/null | jq -r '.id // empty' || true)
     if [[ -n "$RULE_EXISTS" ]]; then
       log_info "SNAT rule '$RULE_ID' already exists"
     else
@@ -200,7 +200,7 @@ else
 
     # Private SNAT: segment → IBM service network (161.26.0.0/16) via BCR private uplinks
     RULE_ID="l2ext-${seg_name}-private-snat"
-    RULE_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" 2>/dev/null | jq -r '.id // empty')
+    RULE_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" 2>/dev/null | jq -r '.id // empty' || true)
     if [[ -n "$RULE_EXISTS" ]]; then
       log_info "SNAT rule '$RULE_ID' already exists"
     else
@@ -223,7 +223,7 @@ else
     # No destination_network — NSX does not accept 0.0.0.0/0
     # Scoped to public uplinks so TGW/GRE traffic is not SNATed
     RULE_ID="l2ext-${seg_name}-public-snat"
-    RULE_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" 2>/dev/null | jq -r '.id // empty')
+    RULE_EXISTS=$(nsx_api GET "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY}/nat/USER/nat-rules/${RULE_ID}" 2>/dev/null | jq -r '.id // empty' || true)
     if [[ -n "$RULE_EXISTS" ]]; then
       log_info "SNAT rule '$RULE_ID' already exists"
     else
@@ -260,7 +260,7 @@ fi
 create_segment() {
   local seg_name="$1" seg_gw="$2"
   local existing
-  existing=$(nsx_api GET "/policy/api/v1/infra/segments/${seg_name}" 2>/dev/null | jq -r '.id // empty')
+  existing=$(nsx_api GET "/policy/api/v1/infra/segments/${seg_name}" 2>/dev/null | jq -r '.id // empty' || true)
   if [[ -n "$existing" ]]; then
     log_info "Segment '$seg_name' already exists"
   else
@@ -577,51 +577,6 @@ save_state "VM_A_VMWARE_NAME" "vm-a"
 save_state "VM_B_VMWARE_NAME" "vm-b"
 
 log_info "scripts/build/00-vpc.conf updated with VMware details"
-
-# ═══════════════════════════════════════════════════
-# Step 6: Configure L2 VPN Host for tunnel duty
-# ═══════════════════════════════════════════════════
-log_info "Waiting for SSH on L2 VPN Host ($L2VPN_HOST_IP)..."
-
-SSH_KEY="${STATE_DIR}/l2ext_key"
-SSH_OPTS_VM="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o LogLevel=ERROR"
-
-# Wait for SSH
-ELAPSED=0
-while (( ELAPSED < 300 )); do
-  if ssh $SSH_OPTS_VM -i "$SSH_KEY" ubuntu@"$L2VPN_HOST_IP" "echo ok" &>/dev/null; then
-    break
-  fi
-  sleep 10
-  ELAPSED=$((ELAPSED + 10))
-done
-
-if (( ELAPSED >= 300 )); then
-  log_error "SSH not available on L2 VPN Host after 300s — cannot continue"
-  log_error "VMware segments + VMs created, but L2 VPN Host configuration incomplete"
-  exit 1
-fi
-
-log_info "Installing bridge-utils on L2 VPN Host"
-
-ssh $SSH_OPTS_VM -i "$SSH_KEY" ubuntu@"$L2VPN_HOST_IP" "sudo bash -s" <<'REMOTE_SCRIPT'
-set -e
-
-# Install packages
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq net-tools tcpdump arping bridge-utils
-
-# Enable IP forwarding
-cat > /etc/sysctl.d/99-l2ext.conf <<SYSCTL
-net.ipv4.ip_forward=1
-SYSCTL
-sysctl --system >/dev/null
-REMOTE_SCRIPT
-
-log_pass "L2 VPN Host base packages installed"
-
-log_info "VXLAN bridge on L2 VPN Host will be configured after VPC provisioning (needs VPC-side IP)"
 
 log_pass "VMware setup complete"
 echo ""
