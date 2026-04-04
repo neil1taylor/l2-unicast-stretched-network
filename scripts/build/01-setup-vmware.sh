@@ -137,7 +137,7 @@ fi
 # ═══════════════════════════════════════════════════
 # Step 1b-ii: SNAT rules on T0 for l2ext segments
 # ═══════════════════════════════════════════════════
-# VMs on the custom T1 segments (192.168.2.0/24, 192.168.10.0/24) need SNAT
+# VMs on the T1 workload segment (192.168.10.0/24) need SNAT
 # on the T0 to reach the IBM Cloud service network (DNS, mirrors) and public
 # internet (apt repos). The BCR has no return route for these overlay subnets.
 #
@@ -169,12 +169,8 @@ if [[ -z "$T0_PRIVATE_IP" ]]; then
 elif [[ -z "$T0_PUBLIC_SNAT_IP" ]]; then
   log_warn "Could not discover T0 public SNAT IP — skipping public SNAT"
 else
-  for seg_name in "transport" "workload"; do
-    if [[ "$seg_name" == "transport" ]]; then
-      seg_cidr="192.168.2.0/24"
-    else
-      seg_cidr="192.168.10.0/24"
-    fi
+  for seg_name in "workload"; do
+    seg_cidr="192.168.10.0/24"
 
     # Private SNAT: segment → IBM private network (10.0.0.0/8) via BCR private uplinks
     # Scoped to private uplinks so TGW/GRE traffic is not SNATed
@@ -285,9 +281,6 @@ create_segment() {
   fi
 }
 
-# Management segment (non-overlapping — VXLAN underlay, SSH access)
-create_segment "$NSX_SEGMENT_TRANSPORT" "$NSX_SEGMENT_TRANSPORT_GW"
-
 # Workload segment (overlapping 192.168.10.0/24 — bridged with vxlan0)
 create_segment "$NSX_SEGMENT_WORKLOAD" "$NSX_SEGMENT_WORKLOAD_GW"
 
@@ -308,11 +301,10 @@ nsx_api PATCH "/policy/api/v1/infra/segments/${NSX_SEGMENT_WORKLOAD}/segment-dis
 log_pass "MAC learning + unknown unicast flooding enabled on ${NSX_SEGMENT_WORKLOAD}"
 
 save_state "NSX_SEGMENT_WORKLOAD" "$NSX_SEGMENT_WORKLOAD"
-save_state "NSX_SEGMENT_TRANSPORT" "$NSX_SEGMENT_TRANSPORT"
 
 # Wait for segments to appear in vCenter as networks
 log_info "Waiting for segments to appear as vCenter networks..."
-for seg in "$NSX_SEGMENT_TRANSPORT" "$NSX_SEGMENT_WORKLOAD"; do
+for seg in "$NSX_SEGMENT_WORKLOAD"; do
   NETWORK_FOUND=false
   for i in $(seq 1 30); do
     if govc ls network/ 2>/dev/null | grep -q "$seg"; then
@@ -453,7 +445,7 @@ deploy_l2vpn_host() {
   # Clone with NIC 1 on management segment
   govc vm.clone \
     -vm "$TEMPLATE_NAME" \
-    -net "$NSX_SEGMENT_TRANSPORT" \
+    -net "$CLASSIC_TRANSPORT_PORTGROUP" \
     -on=false \
     "$vm_name"
 
@@ -490,12 +482,10 @@ write_files:
         ethernets:
           ens192:
             addresses:
-              - ${mgmt_ip}/24
+              - ${mgmt_ip}/29
             routes:
               - to: default
-                via: 192.168.2.1
-              - to: ${SUBNET_B_CIDR}
-                via: 192.168.2.1
+                via: ${CLASSIC_TRANSPORT_GATEWAY}
             nameservers:
               addresses: [161.26.0.10, 161.26.0.11]
           ens224:
@@ -527,7 +517,7 @@ META
     -e "guestinfo.metadata=${metadata_b64}"
 
   govc vm.power -on "$vm_name"
-  log_pass "L2 VPN Host '$vm_name' cloned (transport: $NSX_SEGMENT_TRANSPORT, workload: $NSX_SEGMENT_WORKLOAD)"
+  log_pass "L2 VPN Host '$vm_name' cloned (transport: classic VLAN $CLASSIC_TRANSPORT_PORTGROUP, workload: $NSX_SEGMENT_WORKLOAD)"
 }
 
 # Deploy L2 VPN Host (two NICs: management + workload)

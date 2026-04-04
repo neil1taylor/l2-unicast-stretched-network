@@ -1,17 +1,5 @@
 # NSX-T overlay segments on the T1, MAC discovery profile for workload segment
 
-# ── Transport segment (192.168.2.0/24) — carries WireGuard tunnel via TGW ──
-
-resource "nsxt_policy_segment" "transport" {
-  display_name        = var.nsx_segment_transport
-  connectivity_path   = nsxt_policy_tier1_gateway.l2ext.path
-  transport_zone_path = data.nsxt_policy_transport_zone.overlay.path
-
-  subnet {
-    gateway_address = var.nsx_segment_transport_gw
-  }
-}
-
 # ── Workload segment (192.168.10.0/24) — bridged with VXLAN ──
 
 resource "nsxt_policy_segment" "workload" {

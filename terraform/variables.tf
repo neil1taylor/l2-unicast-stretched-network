@@ -179,7 +179,7 @@ variable "vxlan_mtu" {
 
 variable "vmware_l2vpn_host_ip" {
   type    = string
-  default = "192.168.2.12"
+  default = "10.134.159.122"
 }
 
 variable "vmware_l2vpn_host_name" {
@@ -239,14 +239,19 @@ variable "nsx_overlay_tz" {
   default = "vcsvsan-tz-vm-overlay"
 }
 
-variable "nsx_segment_transport" {
+variable "classic_transport_portgroup" {
   type    = string
-  default = "l2ext-transport"
+  default = "l2ext-classic-transport"
 }
 
-variable "nsx_segment_transport_gw" {
+variable "classic_transport_subnet" {
   type    = string
-  default = "192.168.2.1/24"
+  default = "10.134.159.120/29"
+}
+
+variable "classic_transport_gateway" {
+  type    = string
+  default = "10.134.159.121"
 }
 
 variable "nsx_segment_workload" {

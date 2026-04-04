@@ -2,14 +2,14 @@
 # Configure VMware L2 VPN Host: WireGuard tunnel + VXLAN over WireGuard + Linux bridge
 #
 # L2 VPN Host has two NICs:
-#   ens192: transport segment (192.168.2.12) — carries WireGuard-encrypted VXLAN via TGW
+#   ens192: classic VLAN (10.134.159.122) — carries WireGuard-encrypted VXLAN via BCR/TGW
 #   ens224: workload segment (192.168.10.0/24) — bridged with vxlan0
 #
 # Architecture:
 #   ens224 (workload, 192.168.10.253) ──┐
 #                                       ├── br0 (carries 192.168.10.253/24)
 #   vxlan0 (172.16.255.2→.1) ─────────┘
-#     └── over wg0 (192.168.2.12 → L2VPN_PRIVATE_IP, encrypted UDP via TGW)
+#     └── over wg0 (VMWARE_L2VPN_HOST_IP → L2VPN_PRIVATE_IP, encrypted UDP via BCR/TGW)
 #
 # Must run AFTER script 10 (needs VPC WireGuard public key from state).
 
@@ -36,7 +36,7 @@ if command -v govc &>/dev/null; then
   export GOVC_DATACENTER
 fi
 
-# SSH to VMware via L2 VPN VSI — Mac can't reach 192.168.2.0/24 directly,
+# SSH to VMware via L2 VPN VSI — Mac can't reach VMware classic VLAN directly,
 # must go through VPC (which routes via TGW to VMware management segment)
 run_on_vmware() {
   local attempt
@@ -97,7 +97,17 @@ SYSCTL
 REMOTE
 
 # Get VMware pubkey and add as peer on VPC side
-VMW_PUBKEY=$(ssh $SSH_OPTS -i "$SSH_KEY_PATH" -J ubuntu@"$L2VPN_PRIVATE_IP" "${SSH_USER}@${VMW_HOST}" "sudo cat /etc/wireguard/public.key" 2>/dev/null)
+VMW_PUBKEY=""
+for _attempt in 1 2 3 4 5; do
+  VMW_PUBKEY=$(ssh $SSH_OPTS -i "$SSH_KEY_PATH" -J ubuntu@"$L2VPN_PRIVATE_IP" "${SSH_USER}@${VMW_HOST}" "sudo cat /etc/wireguard/public.key" 2>/dev/null) || true
+  [[ -n "$VMW_PUBKEY" ]] && break
+  log_warn "Failed to retrieve VMware pubkey (attempt $_attempt/5), retrying in 10s..."
+  sleep 10
+done
+if [[ -z "$VMW_PUBKEY" ]]; then
+  log_error "Could not retrieve VMware WireGuard public key after 5 attempts"
+  exit 1
+fi
 log_info "VMware WireGuard public key: ${VMW_PUBKEY}"
 save_state "VMW_WG_PUBKEY" "$VMW_PUBKEY"
 

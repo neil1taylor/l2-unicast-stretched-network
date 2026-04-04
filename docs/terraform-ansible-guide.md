@@ -105,7 +105,7 @@ All tuneable parameters are in `terraform/terraform.tfvars`. The defaults match 
 | `subnet_a_cidr` | `192.168.10.0/24` | Workload subnet (overlapping) |
 | `subnet_b_cidr` | `192.168.20.0/24` | Transit subnet |
 | `jumbo_frames` | `true` | Enable 9000 MTU on underlay |
-| `vmware_l2vpn_host_ip` | `192.168.2.12` | L2 VPN Host management IP |
+| `vmware_l2vpn_host_ip` | `10.134.159.122` | L2 VPN Host classic VLAN transport IP |
 | `vmware_vm_a_ip` | `192.168.10.50` | Workload VM A IP |
 | `vmware_vm_b_ip` | `192.168.10.60` | Workload VM B IP |
 | `nsx_t0_gateway` | `T0-workload-vcsvsan` | Existing T0 gateway name |
@@ -261,7 +261,7 @@ ssh -i state/tf_l2ext_key -o StrictHostKeyChecking=no ubuntu@<L2VPN_IP> hostname
 
 # Test VMware access via jump host
 ssh -i state/tf_l2ext_key -o StrictHostKeyChecking=no \
-  -o ProxyJump=ubuntu@<L2VPN_IP> ubuntu@192.168.2.12 hostname
+  -o ProxyJump=ubuntu@<L2VPN_IP> ubuntu@10.134.159.122 hostname
 ```
 
 If VPC VSI is unreachable, check:

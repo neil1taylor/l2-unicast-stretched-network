@@ -15,7 +15,7 @@
     - route_daemon
     - tee_drop
 
-# Play 2: Configure VMware L2 VPN Host (SSH jump through VPC VSI → TGW → 192.168.2.12)
+# Play 2: Configure VMware L2 VPN Host (SSH jump through VPC VSI → TGW → classic VLAN)
 - name: Configure VMware L2 VPN Host
   hosts: vmware_l2vpn_host
   become: true

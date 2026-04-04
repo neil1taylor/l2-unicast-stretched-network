@@ -109,28 +109,6 @@ resource "ibm_is_security_group_rule" "tgw_udp" {
   udp {}
 }
 
-# All protocols from VMware management subnet (WG outer transport)
-resource "ibm_is_security_group_rule" "vmware_mgmt_icmp" {
-  group     = ibm_is_security_group.l2ext.id
-  direction = "inbound"
-  remote    = "192.168.2.0/24"
-  icmp {}
-}
-
-resource "ibm_is_security_group_rule" "vmware_mgmt_tcp" {
-  group     = ibm_is_security_group.l2ext.id
-  direction = "inbound"
-  remote    = "192.168.2.0/24"
-  tcp {}
-}
-
-resource "ibm_is_security_group_rule" "vmware_mgmt_udp" {
-  group     = ibm_is_security_group.l2ext.id
-  direction = "inbound"
-  remote    = "192.168.2.0/24"
-  udp {}
-}
-
 # SSH from anywhere (management via VPN)
 resource "ibm_is_security_group_rule" "ssh" {
   group     = ibm_is_security_group.l2ext.id
@@ -140,4 +118,11 @@ resource "ibm_is_security_group_rule" "ssh" {
     port_min = 22
     port_max = 22
   }
+}
+
+# Allow all outbound traffic
+resource "ibm_is_security_group_rule" "outbound_all" {
+  group     = ibm_is_security_group.l2ext.id
+  direction = "outbound"
+  remote    = "0.0.0.0/0"
 }

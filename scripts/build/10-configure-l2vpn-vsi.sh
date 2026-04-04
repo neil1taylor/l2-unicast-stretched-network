@@ -5,7 +5,7 @@
 #   ens3 (Subnet B) ─────────────┐
 #                                 ├── br0 (VNI MAC, carries Subnet B IP)
 #   vxlan0 (172.16.255.1→.2) ────┘
-#     └── over wg0 (L2VPN_PRIVATE_IP → 192.168.2.12, encrypted UDP)
+#     └── over wg0 (L2VPN_PRIVATE_IP → VMWARE_L2VPN_HOST_IP, encrypted UDP via TGW/classic)
 #
 # The VXLAN runs inside the WireGuard tunnel so the VPC fabric
 # cannot inspect the inner L2 frames. MAC learning is automatic.
@@ -25,21 +25,22 @@ fi
 # Wait for SSH access to L2 VPN VSI
 wait_for_ssh "$L2VPN_PRIVATE_IP"
 
+# Wait for cloud-init and any background apt processes to release the lock
+log_info "Waiting for cloud-init and apt lock on L2 VPN VSI"
+run_on_vsi "$L2VPN_PRIVATE_IP" "
+  cloud-init status --wait >/dev/null 2>&1 || true
+  # Kill any stale apt-get from previous runs, then wait for remaining locks
+  for stale_pid in \$(fuser /var/lib/apt/lists/lock 2>/dev/null); do
+    kill \"\$stale_pid\" 2>/dev/null || true
+  done
+  while fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1; do
+    sleep 2
+  done
+"
+
 # Install required packages
 log_info "Installing packages on L2 VPN VSI"
 run_on_vsi "$L2VPN_PRIVATE_IP" "
-  # Point to IBM Cloud private DNS (required for mirrors.adn.networklayer.com)
-  cat > /etc/resolv.conf <<DNS
-nameserver 161.26.0.10
-nameserver 161.26.0.11
-DNS
-
-  # Test DNS resolution — fall back to public mirrors if private DNS unreachable
-  if ! getent hosts mirrors.adn.networklayer.com >/dev/null 2>&1; then
-    echo 'nameserver 8.8.8.8' > /etc/resolv.conf
-    sed -i 's|mirrors.adn.networklayer.com|archive.ubuntu.com|g' /etc/apt/sources.list
-  fi
-
   DEBIAN_FRONTEND=noninteractive apt-get update -qq && \
     apt-get install -y -qq net-tools tcpdump arping bridge-utils wireguard-tools
 "

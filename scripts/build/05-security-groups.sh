@@ -37,9 +37,6 @@ ic_ensure_sg_rule "$SG_ID" inbound udp "$SUBNET_B_CIDR"
 # Allow all from 10.0.0.0/8 (covers TGW-routed VMware traffic)
 ic_ensure_sg_rule "$SG_ID" inbound icmp_tcp_udp "10.0.0.0/8"
 
-# Allow all from VMware management subnet (WG outer transport, diagnostics)
-ic_ensure_sg_rule "$SG_ID" inbound icmp_tcp_udp "192.168.2.0/24"
-
 # SSH from anywhere (management access via VPN)
 # ic_ensure_sg_rule doesn't support port ranges, add directly
 EXISTING_SSH=$(ibmcloud is security-group-rules "$SG_ID" --output json 2>/dev/null | \
@@ -48,6 +45,9 @@ if [[ "${EXISTING_SSH:-0}" -eq 0 ]]; then
   log_info "Adding SG rule: inbound tcp 22 from 0.0.0.0/0"
   ibmcloud is security-group-rule-add "$SG_ID" inbound tcp --remote "0.0.0.0/0" --port-min 22 --port-max 22 --output json >/dev/null
 fi
+
+# Allow all outbound (DNS, apt, WireGuard, VXLAN)
+ic_ensure_sg_rule "$SG_ID" outbound icmp_tcp_udp "0.0.0.0/0"
 
 log_info "Security group rules configured"
 ibmcloud is security-group-rules "$SG_ID" --output json | jq -r '.[] | "\(.direction) \(.protocol) \(.remote.cidr_block // .remote.address // "any")"'

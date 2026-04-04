@@ -16,7 +16,7 @@ underlay_mtu = 9000
 wg_mtu       = 8940
 vxlan_mtu    = 8800
 
-vmware_l2vpn_host_ip = "192.168.2.12"
+vmware_l2vpn_host_ip = "10.134.159.122"
 vmware_vm_a_ip       = "192.168.10.50"
 vmware_vm_b_ip       = "192.168.10.60"
 

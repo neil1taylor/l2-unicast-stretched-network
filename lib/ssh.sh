@@ -27,7 +27,7 @@ download_to_vsi() {
 }
 
 # Run command on VMware L2 VPN Host (via L2 VPN VSI — Mac can't reach
-# 192.168.2.0/24 directly, must route through VPC → TGW → VMware mgmt)
+# VMware classic VLAN directly, must route through VPC → TGW → VMware mgmt)
 run_on_vmware() {
   local ssh_args="-J ubuntu@${L2VPN_PRIVATE_IP}"
   if [[ -n "${VMWARE_SSH_KEY:-}" ]]; then

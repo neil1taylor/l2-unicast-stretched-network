@@ -13,17 +13,18 @@ Connectivity between VMware and VPC is via an existing **Transit Gateway** (priv
 ## Architecture
 
 ```
-VPC Subnet B (192.168.20.0/24)             VMware (192.168.10.0/24)
+VPC Subnet B (192.168.20.0/24)             VMware
 ┌─────────────────────┐                 ┌──────────────────────┐
 │ L2 VPN VSI          │                 │ L2 VPN Host          │
 │ ens3 ──┐            │                 │          ┌── ens224  │
-│        ├─ br0       │                 │   br0 ──┤            │
+│        ├─ br0       │                 │   br0 ──┤  (NSX)    │
 │ vxlan0─┘  │         │                 │   │     └── vxlan0   │
 │   (VNI MAC on br0)  │                 │   (ens224 MAC on br0)│
 │           │         │                 │         │            │
 │         wg0 ════════╪═══ TGW ════════╪═══════ wg0           │
-│  (encrypted UDP)    │                 │  ens192 (192.168.2.12)│
-└─────────────────────┘                 └──────────────────────┘
+│  (encrypted UDP)    │                 │  ens192 (10.134.159.122)│
+└─────────────────────┘                 │  (classic VLAN 832)  │
+                                        └──────────────────────┘
                                           │
                                         VM-A (192.168.10.50)
                                         VM-B (192.168.10.60)
@@ -35,17 +36,17 @@ VPC Subnet B (192.168.20.0/24)             VMware (192.168.10.0/24)
 - **VXLAN** runs over WireGuard IPs (172.16.255.1 ↔ 172.16.255.2), not directly over the underlay
 - **Bridge MAC** must match the physical NIC MAC: VNI MAC on VPC, ens224 MAC on VMware — otherwise the respective fabric (VPC/NSX) drops frames
 - **NSX MAC discovery profile** with `mac_learning_enabled` + `unknown_unicast_flooding_enabled` on the workload segment — required so NSX forwards frames with unknown (VPC) MACs
-- **T1 gateway** (`l2ext-t1`) — edge-backed with locale service, hosts both the transport segment (192.168.2.0/24, gateway .1) and workload segment (192.168.10.0/24, gateway .1). L2 VPN Host connects both NICs to this T1. Default route on L2 VPN Host via 192.168.2.1 for return traffic to VPC/TGW
+- **T1 gateway** (`l2ext-t1`) — edge-backed with locale service, hosts the workload segment (192.168.10.0/24, gateway .1). L2 VPN Host connects ens224 (workload NIC) to this T1.
 - **IP spoofing** enabled on VPC L2 VPN VSI VNI — required for forwarding bridged frames
-- **T0 SNAT rules** required for overlay VMs to reach BCR — the BCR has no return route for overlay subnets (192.168.2.0/24, 192.168.10.0/24). Three tiers: dest 10.0.0.0/8 → private uplink (10.85.32.68), dest 161.26.0.0/16 → private uplink, catch-all → public IP (158.177.127.5). Public SNAT IP is a dedicated address, NOT the T0 uplink interface IP (.2)
-- **T0 SNAT breaks VPN return traffic** — the catch-all public SNAT (no destination filter) rewrites the source of return packets from overlay VMs, breaking VPNaaS reverse-NAT. Interface `scope` on NAT rules does NOT prevent this (NSX evaluates NAT before routing decision). Unresolved: need a way to exempt TGW-bound return traffic from SNAT
+- **T0 SNAT rules** required for workload VMs to reach BCR — the BCR has no return route for the overlay subnet (192.168.10.0/24). Three tiers: dest 10.0.0.0/8 → private uplink (10.85.32.68), dest 161.26.0.0/16 → private uplink, catch-all → public IP (158.177.127.5). Public SNAT IP is a dedicated address, NOT the T0 uplink interface IP (.2)
+- **Classic VLAN transport** — L2 VPN Host ens192 connects to classic VLAN 832 (portable subnet 10.134.159.120/29). WireGuard traffic flows directly: classic VLAN → BCR → TGW → VPC, bypassing NSX entirely.
 
 ### T0 Routing
 
 The T0 has static routes to the BCR and BGP-learned routes from TGW:
 - **Static**: `10.0.0.0/8`, `161.26.0.0/16`, `166.8.0.0/14` → BCR private (10.85.32.65); `0.0.0.0/0` → BCR public (158.177.127.1)
 - **BGP** (from TGW, AS 65521): VPC subnet prefixes (e.g., `10.234.0.0/22`) — more specific than /8 static, so TGW wins for VPC-bound traffic
-- T1 connected routes (`192.168.2.0/24`, `192.168.10.0/24`) redistributed into BGP via `TIER1_CONNECTED`
+- T1 connected routes (`192.168.10.0/24`) redistributed into BGP via `TIER1_CONNECTED`
 
 ### VPN Access
 
@@ -56,7 +57,7 @@ Management VPN is `roks-virt-vpn-server` on `vpc-eu-de-roks` (separate VPC, same
 - VPC Subnet A: 192.168.10.0/24 (workload VSIs)
 - VPC Subnet B: 192.168.20.0/24 (transit, hosts L2 VPN VSI)
 - VMware workload segment: 192.168.10.0/24 (overlapping with Subnet A by design)
-- VMware transport segment: 192.168.2.0/24 (carries WireGuard tunnel via TGW, non-overlapping)
+- Classic transport: 10.134.159.120/29 on VLAN 832 (gateway 10.134.159.121)
 - WireGuard tunnel: 172.16.255.1/30 (VPC) ↔ 172.16.255.2/30 (VMware), port 51820
 - VXLAN: VNI 100, port 4789, MTU 1350 (over WireGuard)
 

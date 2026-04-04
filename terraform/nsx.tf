@@ -39,8 +39,7 @@ resource "nsxt_policy_gateway_policy" "l2ext_allow" {
 
 locals {
   snat_segments = {
-    transport = "192.168.2.0/24"
-    workload  = "192.168.10.0/24"
+    workload = "192.168.10.0/24"
   }
 
   # Build all 6 SNAT rules: 2 segments × 3 destinations (private-10, private-161, public)

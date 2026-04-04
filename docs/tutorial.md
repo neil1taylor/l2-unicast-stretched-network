@@ -79,7 +79,7 @@ These must already exist before you start:
 - [ ] **Transit Gateway** (`tgw-de`) connecting VPC and VMware on-premises
 - [ ] **VMware environment** with NSX-T, accessible from the Transit Gateway
 - [ ] **VPN access** to VPC (for SSH to VSIs)
-- [ ] **Network segments available**: 192.168.10.0/24 (workload), 192.168.2.0/24 (transport), 192.168.20.0/24 (VPC transit)
+- [ ] **Network segments available**: 192.168.10.0/24 (workload), 192.168.20.0/24 (VPC transit), classic VLAN 832 (10.134.159.120/29, transport)
 
 ### Configuration
 
@@ -221,7 +221,7 @@ bash scripts/build/05-security-groups.sh
 ```
 [INFO]  Creating security group 'l2ext-sg'
 [INFO]  Security group created: r010-...
-[INFO]  Adding SG rule: inbound icmp_tcp_udp from 192.168.2.12/32
+[INFO]  Adding SG rule: inbound icmp_tcp_udp from 10.134.159.122/32
 [INFO]  Adding SG rule: inbound icmp from 0.0.0.0/0
 ```
 
@@ -376,7 +376,7 @@ bash scripts/build/10-configure-l2vpn-vsi.sh
 [PASS]  Route daemon running — 2 /32 routes active
 [PASS]  TEE+DROP configured: 3 TEE rules on <secondary-iface>
 [INFO]  L2 VPN VSI configuration complete
-[INFO]    WireGuard: 192.168.20.4 → 192.168.2.12 (port 51820)
+[INFO]    WireGuard: 192.168.20.4 → 10.134.159.122 (port 51820)
 [INFO]    VXLAN: 172.16.255.1 → 172.16.255.2 (VNI 100, MTU 8800, over WireGuard)
 [INFO]  VPC WireGuard public key (needed for script 11):
 [INFO]    c5upoyGN...
@@ -429,10 +429,10 @@ ssh -i state/l2ext_key ubuntu@192.168.20.4 "ping -c 3 172.16.255.2"
 ssh -i state/l2ext_key ubuntu@192.168.20.4 "ping -c 3 192.168.10.50"
 ```
 
-Both should show 0% packet loss. If the WireGuard ping fails but the tunnel was UP, check that the Transit Gateway is routing 192.168.2.0/24 correctly.
+Both should show 0% packet loss. If the WireGuard ping fails but the tunnel was UP, check that the Transit Gateway is routing 10.134.159.120/29 (classic VLAN 832) correctly via the BCR.
 
 **If it fails:**
-- **SSH to VMware fails:** The script connects via jump host (`-J ubuntu@192.168.20.4`). Make sure the WireGuard tunnel from step 10 is up and 192.168.2.12 is reachable from the L2 VPN VSI.
+- **SSH to VMware fails:** The script connects via jump host (`-J ubuntu@192.168.20.4`). Make sure the WireGuard tunnel from step 10 is up and 10.134.159.122 is reachable from the L2 VPN VSI.
 - **WireGuard tunnel not UP:** Check that security group allows UDP 51820 inbound (step 05). Verify the VMware host firewall isn't blocking it.
 - **Bridge ping fails:** WireGuard may be up but VXLAN is misconfigured. Check `bridge fdb show dev vxlan0` on both sides.
 
@@ -519,7 +519,7 @@ If you only want to tear down part of the environment:
 ssh -i state/l2ext_key ubuntu@192.168.20.4 "sudo systemctl stop l2vpn-route-daemon; sudo ip link del br0; sudo ip link del wg0"
 
 # Remove bridge and WireGuard on VMware side (via jump host)
-ssh -i state/l2ext_key -J ubuntu@192.168.20.4 ubuntu@192.168.2.12 "sudo ip link del br0; sudo ip link del wg0"
+ssh -i state/l2ext_key -J ubuntu@192.168.20.4 ubuntu@10.134.159.122 "sudo ip link del br0; sudo ip link del wg0"
 ```
 Then re-run scripts 10 and 11 to rebuild.
 
@@ -585,6 +585,6 @@ If the route still doesn't appear, check the daemon logs for API errors.
 This usually means the Transit Gateway routing is broken. Check:
 ```bash
 # From L2 VPN VSI
-ssh -i state/l2ext_key ubuntu@192.168.20.4 "ping -c 3 192.168.2.12"
+ssh -i state/l2ext_key ubuntu@192.168.20.4 "ping -c 3 10.134.159.122"
 ```
-If this fails, the issue is at the TGW/VMware layer, not the tunnel. Check TGW prefix filters and VMware transport segment routing.
+If this fails, the issue is at the TGW/BCR/classic VLAN layer, not the tunnel. Check that the classic VLAN 832 portable subnet (10.134.159.120/29) is routable via the BCR and TGW.

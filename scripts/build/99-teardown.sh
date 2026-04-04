@@ -107,17 +107,18 @@ if [[ -n "${NSX_SEGMENT_WORKLOAD:-}" ]]; then
   nsx_delete "/policy/api/v1/infra/segments/${NSX_SEGMENT_WORKLOAD}" "workload segment ${NSX_SEGMENT_WORKLOAD}"
   sleep 5
 fi
-if [[ -n "${NSX_SEGMENT_TRANSPORT:-}" ]]; then
-  nsx_delete_segment_ports "$NSX_SEGMENT_TRANSPORT"
-  nsx_delete "/policy/api/v1/infra/segments/${NSX_SEGMENT_TRANSPORT}" "transport segment ${NSX_SEGMENT_TRANSPORT}"
-  sleep 5
-fi
 
 # Delete MAC discovery profile
 nsx_delete "/policy/api/v1/infra/mac-discovery-profiles/l2ext-mac-profile" "MAC discovery profile"
 
+# Delete classic transport port group
+if command -v govc &>/dev/null; then
+  log_info "Deleting classic transport port group"
+  govc dvs.portgroup.remove "l2ext-classic-transport" 2>/dev/null || true
+fi
+
 # Delete T0 SNAT rules for l2ext segments
-for rule_id in l2ext-transport-private-10-snat l2ext-transport-private-snat l2ext-transport-public-snat l2ext-workload-private-10-snat l2ext-workload-private-snat l2ext-workload-public-snat; do
+for rule_id in l2ext-workload-private-10-snat l2ext-workload-private-snat l2ext-workload-public-snat; do
   nsx_delete "/policy/api/v1/infra/tier-0s/${NSX_T0_GATEWAY:-T0-workload-vcsvsan}/nat/USER/nat-rules/${rule_id}" "SNAT rule ${rule_id}"
 done
 
