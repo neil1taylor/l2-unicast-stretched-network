@@ -10,16 +10,14 @@ init
 
 ic_login
 
+require_state L2VPN_VSI_ID
+
 PROFILE_NAME="l2ext-route-daemon"
 
 # ── Step 1: Enable metadata service on L2 VPN VSI ──
 log_info "Enabling metadata service on L2 VPN VSI (${L2VPN_VSI_ID})"
-token=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
-meta_result=$(curl -s -X PATCH \
-  "https://${REGION}.iaas.cloud.ibm.com/v1/instances/${L2VPN_VSI_ID}?version=2026-03-31&generation=2" \
-  -H "Authorization: $token" \
-  -H "Content-Type: application/json" \
-  -d '{"metadata_service": {"enabled": true, "protocol": "http", "response_hop_limit": 1}}')
+meta_result=$(vpc_api PATCH "/v1/instances/${L2VPN_VSI_ID}" \
+  '{"metadata_service": {"enabled": true, "protocol": "http", "response_hop_limit": 1}}')
 
 meta_enabled=$(echo "$meta_result" | jq -r '.metadata_service.enabled')
 if [[ "$meta_enabled" == "true" ]]; then

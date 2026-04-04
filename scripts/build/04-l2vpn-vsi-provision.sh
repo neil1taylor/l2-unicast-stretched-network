@@ -8,6 +8,8 @@ init
 
 ic_login
 
+require_state VPC_ID SUBNET_A_ID SUBNET_B_ID SSH_KEY_ID SG_ID
+
 # Lookup image
 IMAGE_ID=$(ic_get_image_id "$L2VPN_IMAGE_NAME")
 
@@ -35,19 +37,15 @@ ic_enable_ip_spoofing "$L2VPN_VSI_ID" "$L2VPN_NIC_ID"
 # the packet to VMware via the bridge before the kernel accepts it locally.
 
 log_info "Creating secondary VNI on Subnet A for TEE+DROP"
-TOKEN=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
 
 # Create VNI
-SECONDARY_VNI_ID=$(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces?version=2026-03-31&generation=2" \
-  -H "Authorization: $TOKEN" | jq -r '.virtual_network_interfaces[] | select(.name=="l2ext-subnet-a-vni") | .id')
+SECONDARY_VNI_ID=$(vpc_api GET "/v1/virtual_network_interfaces" | \
+  jq -r '.virtual_network_interfaces[] | select(.name=="l2ext-subnet-a-vni") | .id')
 
 if [[ -n "$SECONDARY_VNI_ID" ]]; then
   log_info "Secondary VNI already exists: $SECONDARY_VNI_ID"
 else
-  SECONDARY_VNI_ID=$(curl -s -X POST "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces?version=2026-03-31&generation=2" \
-    -H "Authorization: $TOKEN" \
-    -H "Content-Type: application/json" \
-    -d "{
+  SECONDARY_VNI_ID=$(vpc_api POST "/v1/virtual_network_interfaces" "{
       \"name\": \"l2ext-subnet-a-vni\",
       \"subnet\": {\"id\": \"${SUBNET_A_ID}\"},
       \"security_groups\": [{\"id\": \"${SG_ID}\"}],
@@ -59,18 +57,26 @@ fi
 save_state "SECONDARY_VNI_ID" "$SECONDARY_VNI_ID"
 
 # Attach to VSI
-EXISTING_ATTACH=$(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/instances/${L2VPN_VSI_ID}/network_attachments?version=2026-03-31&generation=2" \
-  -H "Authorization: $TOKEN" | jq -r '.network_attachments[] | select(.name=="l2ext-subnet-a-attachment") | .id')
+EXISTING_ATTACH=$(vpc_api GET "/v1/instances/${L2VPN_VSI_ID}/network_attachments" | \
+  jq -r '.network_attachments[] | select(.name=="l2ext-subnet-a-attachment") | .id')
 
 if [[ -n "$EXISTING_ATTACH" ]]; then
   log_info "Secondary NIC already attached: $EXISTING_ATTACH"
 else
-  curl -s -X POST "https://${REGION}.iaas.cloud.ibm.com/v1/instances/${L2VPN_VSI_ID}/network_attachments?version=2026-03-31&generation=2" \
-    -H "Authorization: $TOKEN" \
-    -H "Content-Type: application/json" \
-    -d "{\"name\": \"l2ext-subnet-a-attachment\", \"virtual_network_interface\": {\"id\": \"${SECONDARY_VNI_ID}\"}}" >/dev/null
-  log_info "Attached secondary NIC to VSI"
-  sleep 15
+  vpc_api POST "/v1/instances/${L2VPN_VSI_ID}/network_attachments" \
+    "{\"name\": \"l2ext-subnet-a-attachment\", \"virtual_network_interface\": {\"id\": \"${SECONDARY_VNI_ID}\"}}" >/dev/null
+  log_info "Attached secondary NIC to VSI — waiting for attachment to settle"
+  # Poll for attachment to appear (replaces hardcoded sleep 15)
+  local attempts=0
+  while (( attempts < 12 )); do
+    if vpc_api GET "/v1/instances/${L2VPN_VSI_ID}/network_attachments" 2>/dev/null | \
+       jq -e '.network_attachments[] | select(.name=="l2ext-subnet-a-attachment")' >/dev/null 2>&1; then
+      log_info "Attachment confirmed"
+      break
+    fi
+    sleep 5
+    attempts=$((attempts + 1))
+  done
 fi
 
 # Reserve VMware IPs on the VNI — fabric will proxy-ARP for these
@@ -78,21 +84,18 @@ for entry in "l2ext-vmware-50:${VMWARE_VM_A_IP}" "l2ext-vmware-60:${VMWARE_VM_B_
   rip_name="${entry%%:*}"
   rip_addr="${entry##*:}"
 
-  existing_rip=$(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips?version=2026-03-31&generation=2" \
-    -H "Authorization: $TOKEN" | jq -r ".ips[] | select(.address==\"${rip_addr}\") | .id")
+  existing_rip=$(vpc_api GET "/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips" | \
+    jq -r ".ips[] | select(.address==\"${rip_addr}\") | .id")
 
   if [[ -n "$existing_rip" ]]; then
     log_info "Reserved IP ${rip_addr} already bound"
   else
     # Create reserved IP on subnet
-    rip_id=$(curl -s -X POST "https://${REGION}.iaas.cloud.ibm.com/v1/subnets/${SUBNET_A_ID}/reserved_ips?version=2026-03-31&generation=2" \
-      -H "Authorization: $TOKEN" \
-      -H "Content-Type: application/json" \
-      -d "{\"name\": \"${rip_name}\", \"address\": \"${rip_addr}\"}" | jq -r '.id')
+    rip_id=$(vpc_api POST "/v1/subnets/${SUBNET_A_ID}/reserved_ips" \
+      "{\"name\": \"${rip_name}\", \"address\": \"${rip_addr}\"}" | jq -r '.id')
 
     # Bind to VNI
-    curl -s -X PUT "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips/${rip_id}?version=2026-03-31&generation=2" \
-      -H "Authorization: $TOKEN" >/dev/null
+    vpc_api PUT "/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips/${rip_id}" >/dev/null
     log_info "Reserved and bound ${rip_addr} (${rip_name})"
   fi
 done

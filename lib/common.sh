@@ -53,18 +53,38 @@ ensure_state_dir() {
 
 save_state() {
   local key="$1" value="$2"
-  ensure_state_dir
-  if grep -q "^${key}=" "$STATE_FILE" 2>/dev/null; then
-    sed -i.bak "s|^${key}=.*|${key}=${value}|" "$STATE_FILE" && rm -f "${STATE_FILE}.bak"
-  else
-    echo "${key}=${value}" >> "$STATE_FILE"
+  if [[ -z "$value" || "$value" == "null" ]]; then
+    log_error "Refusing to save empty/null value for state key '$key'"
+    return 1
   fi
+  ensure_state_dir
+  # Atomic update: write to temp file, then rename
+  local tmp="${STATE_FILE}.tmp.$$"
+  { grep -v "^${key}=" "$STATE_FILE" 2>/dev/null || true; echo "${key}=${value}"; } > "$tmp"
+  mv "$tmp" "$STATE_FILE"
 }
 
 load_state() {
   if [[ -f "$STATE_FILE" ]]; then
     # shellcheck disable=SC1090
     source "$STATE_FILE"
+  fi
+}
+
+# Verify required state keys are present and non-empty.
+# Usage: require_state KEY1 KEY2 ...
+require_state() {
+  local missing=()
+  for key in "$@"; do
+    local val="${!key:-}"
+    if [[ -z "$val" ]]; then
+      missing+=("$key")
+    fi
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    log_error "Missing required state: ${missing[*]}"
+    log_error "Did the previous provisioning script complete successfully?"
+    exit 1
   fi
 }
 

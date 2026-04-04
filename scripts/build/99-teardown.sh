@@ -74,7 +74,7 @@ nsx_delete() {
   local path="$1" name="$2"
   log_info "Deleting NSX $name"
   local http_code
-  http_code=$(curl -sk -o /dev/null -w "%{http_code}" -X DELETE "https://${NSX_Manager_IP_address}${path}" \
+  http_code=$(curl -sk --connect-timeout 10 --max-time 30 -o /dev/null -w "%{http_code}" -X DELETE "https://${NSX_Manager_IP_address}${path}" \
     -H "Authorization: Basic $NSX_AUTH" \
     -H "Content-Type: application/json" 2>/dev/null) || true
   if [[ "$http_code" == "404" ]]; then
@@ -89,8 +89,10 @@ nsx_delete_segment_ports() {
   local seg_name="$1"
   log_info "Cleaning up ports on segment '$seg_name'"
   local ports
-  ports=$(curl -sk "https://${NSX_Manager_IP_address}/policy/api/v1/infra/segments/${seg_name}/ports" \
-    -H "Authorization: Basic $NSX_AUTH" 2>/dev/null | jq -r '.results[].id // empty' 2>/dev/null)
+  local ports_json
+  ports_json=$(curl -sk --connect-timeout 10 --max-time 30 "https://${NSX_Manager_IP_address}/policy/api/v1/infra/segments/${seg_name}/ports" \
+    -H "Authorization: Basic $NSX_AUTH" 2>/dev/null) || true
+  ports=$(echo "$ports_json" | jq -r '.results[].id // empty' 2>/dev/null) || true
   for port_id in $ports; do
     nsx_delete "/policy/api/v1/infra/segments/${seg_name}/ports/${port_id}" "segment port ${port_id}"
   done
@@ -153,34 +155,30 @@ delete_if_exists "instance" "${TEST_VSI_1_ID:-}"
 # Delete secondary VNI (TEE+DROP NIC on Subnet A) before deleting L2VPN VSI
 if [[ -n "${SECONDARY_VNI_ID:-}" ]]; then
   log_info "Cleaning up secondary VNI: $SECONDARY_VNI_ID"
-  TOKEN=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
   # Release all secondary reserved IPs from VNI
-  RIPS=$(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips?version=2026-03-31&generation=2" \
-    -H "Authorization: $TOKEN" 2>/dev/null | jq -r '.ips[].id' 2>/dev/null)
+  RIPS=$(vpc_api GET "/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips" 2>/dev/null | jq -r '.ips[].id' 2>/dev/null) || true
   for rip_id in $RIPS; do
-    curl -s -X DELETE "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips/${rip_id}?version=2026-03-31&generation=2" \
-      -H "Authorization: $TOKEN" 2>/dev/null
+    vpc_api DELETE "/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips/${rip_id}" 2>/dev/null || true
   done
   # Detach from VSI
   if [[ -n "${L2VPN_VSI_ID:-}" ]]; then
-    ATTACH_ID=$(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/instances/${L2VPN_VSI_ID}/network_attachments?version=2026-03-31&generation=2" \
-      -H "Authorization: $TOKEN" 2>/dev/null | jq -r '.network_attachments[] | select(.type=="secondary") | .id' 2>/dev/null)
-    if [[ -n "$ATTACH_ID" ]]; then
-      curl -s -X DELETE "https://${REGION}.iaas.cloud.ibm.com/v1/instances/${L2VPN_VSI_ID}/network_attachments/${ATTACH_ID}?version=2026-03-31&generation=2" \
-        -H "Authorization: $TOKEN" 2>/dev/null
+    ATTACH_ID=$(vpc_api GET "/v1/instances/${L2VPN_VSI_ID}/network_attachments" 2>/dev/null | \
+      jq -r '.network_attachments[] | select(.type=="secondary") | .id' 2>/dev/null) || true
+    if [[ -n "${ATTACH_ID:-}" ]]; then
+      vpc_api DELETE "/v1/instances/${L2VPN_VSI_ID}/network_attachments/${ATTACH_ID}" 2>/dev/null || true
       sleep 10
     fi
   fi
   # Delete VNI
-  curl -s -X DELETE "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}?version=2026-03-31&generation=2" \
-    -H "Authorization: $TOKEN" 2>/dev/null
+  vpc_api DELETE "/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}" 2>/dev/null || true
   # Delete remaining reserved IPs (freed when VNI deletes)
   sleep 10
-  for rip in $(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/subnets/${SUBNET_A_ID}/reserved_ips?version=2026-03-31&generation=2" \
-    -H "Authorization: $TOKEN" 2>/dev/null | jq -r '.reserved_ips[] | select(.name | test("^l2ext-")) | .id' 2>/dev/null); do
-    curl -s -X DELETE "https://${REGION}.iaas.cloud.ibm.com/v1/subnets/${SUBNET_A_ID}/reserved_ips/${rip}?version=2026-03-31&generation=2" \
-      -H "Authorization: $TOKEN" 2>/dev/null
-  done
+  if [[ -n "${SUBNET_A_ID:-}" ]]; then
+    for rip in $(vpc_api GET "/v1/subnets/${SUBNET_A_ID}/reserved_ips" 2>/dev/null | \
+      jq -r '.reserved_ips[] | select(.name | test("^l2ext-")) | .id' 2>/dev/null); do
+      vpc_api DELETE "/v1/subnets/${SUBNET_A_ID}/reserved_ips/${rip}" 2>/dev/null || true
+    done
+  fi
   log_info "Secondary VNI and reserved IPs cleaned up"
 fi
 
@@ -260,6 +258,29 @@ delete_if_exists "vpc" "${VPC_ID:-}"
 if [[ -n "${SSH_KEY_ID:-}" ]]; then
   log_info "Deleting SSH key from IBM Cloud"
   ibmcloud is key-delete "$SSH_KEY_ID" --force 2>/dev/null || true
+fi
+
+# Delete resource group (poll until empty, then delete)
+log_info "Waiting for resource group '$RESOURCE_GROUP' to drain..."
+RG_MAX_ATTEMPTS=20
+RG_WAIT_SECS=30
+for (( i=1; i<=RG_MAX_ATTEMPTS; i++ )); do
+  remaining=$(ibmcloud resource service-instances --type all -g "$RESOURCE_GROUP" --output json 2>/dev/null | jq 'length' 2>/dev/null)
+  if [[ "${remaining:-0}" -eq 0 ]]; then
+    log_info "Resource group is empty — deleting '$RESOURCE_GROUP'"
+    if ibmcloud resource group-delete "$RESOURCE_GROUP" --force 2>/dev/null; then
+      log_info "Resource group deleted"
+    else
+      log_warn "Failed to delete resource group"
+    fi
+    break
+  fi
+  log_info "Resource group still has $remaining resource(s) — waiting ${RG_WAIT_SECS}s (attempt $i/$RG_MAX_ATTEMPTS)"
+  sleep "$RG_WAIT_SECS"
+done
+if [[ "${remaining:-0}" -gt 0 ]]; then
+  log_warn "Resource group '$RESOURCE_GROUP' still has $remaining resource(s) after $(( RG_MAX_ATTEMPTS * RG_WAIT_SECS ))s — skipping deletion"
+  ibmcloud resource service-instances --type all -g "$RESOURCE_GROUP" 2>/dev/null || true
 fi
 
 # Clean up state

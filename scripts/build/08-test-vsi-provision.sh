@@ -8,6 +8,8 @@ init
 
 ic_login
 
+require_state VPC_ID SUBNET_A_ID SSH_KEY_ID SG_ID
+
 # Lookup image
 IMAGE_ID=$(ic_get_image_id "$L2VPN_IMAGE_NAME")
 

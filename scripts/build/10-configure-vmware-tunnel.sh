@@ -20,15 +20,7 @@ load_env
 load_config
 load_state
 
-if [[ -z "${L2VPN_PRIVATE_IP:-}" ]]; then
-  log_error "L2VPN_PRIVATE_IP not set — run VPC provisioning (scripts 01-06) first"
-  exit 1
-fi
-
-if [[ -z "${VPC_WG_PUBKEY:-}" ]]; then
-  log_error "VPC_WG_PUBKEY not set — run script 06 first"
-  exit 1
-fi
+require_state L2VPN_PRIVATE_IP VPC_WG_PUBKEY
 
 VMW_HOST="${VMWARE_L2VPN_HOST_IP}"
 SSH_USER="${VMWARE_SSH_USER:-ubuntu}"

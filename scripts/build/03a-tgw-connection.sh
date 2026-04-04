@@ -12,6 +12,8 @@ init
 
 ic_login
 
+require_state VPC_ID
+
 # Get TGW ID
 TGW_ID=$(ibmcloud tg gateways --output json 2>/dev/null | jq -r ".[] | select(.name==\"${TGW_NAME}\") | .id")
 if [[ -z "$TGW_ID" ]]; then

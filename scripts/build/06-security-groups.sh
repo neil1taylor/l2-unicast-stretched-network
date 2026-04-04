@@ -8,6 +8,8 @@ init
 
 ic_login
 
+require_state VPC_ID
+
 # Use named security group (created in 03-vpc-provision.sh)
 SG_ID=$(ic_ensure_sg "$SG_NAME" "$VPC_ID")
 log_info "Using security group: $SG_ID ($SG_NAME)"

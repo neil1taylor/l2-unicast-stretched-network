@@ -25,10 +25,25 @@ NSX_URL="https://${NSX_Manager_IP_address}"
 nsx_api() {
   local method="$1" path="$2"
   shift 2
-  curl -sk -X "$method" "${NSX_URL}${path}" \
+  local response http_code body
+  response=$(curl -sk --connect-timeout 15 --max-time 60 \
+    -w '\n%{http_code}' \
+    -X "$method" "${NSX_URL}${path}" \
     -H "Authorization: Basic $NSX_AUTH" \
     -H "Content-Type: application/json" \
-    "$@"
+    "$@") || { log_error "curl failed for NSX $method $path"; return 1; }
+
+  http_code=$(echo "$response" | tail -1)
+  body=$(echo "$response" | sed '$d')
+
+  if [[ "$http_code" -ge 400 ]]; then
+    local err_msg
+    err_msg=$(echo "$body" | jq -r '.error_message // .httpStatus // "unknown error"' 2>/dev/null)
+    log_error "NSX API $method $path → HTTP $http_code: $err_msg"
+    return 1
+  fi
+
+  echo "$body"
 }
 
 # ── Discover datacenter ──
@@ -582,9 +597,9 @@ while (( ELAPSED < 300 )); do
 done
 
 if (( ELAPSED >= 300 )); then
-  log_warn "SSH not available on L2 VPN Host yet — manual configuration may be needed"
-  log_info "VMware setup complete (segment + VMs created). L2 VPN Host config deferred."
-  exit 0
+  log_error "SSH not available on L2 VPN Host after 300s — cannot continue"
+  log_error "VMware segments + VMs created, but L2 VPN Host configuration incomplete"
+  exit 1
 fi
 
 log_info "Installing bridge-utils on L2 VPN Host"

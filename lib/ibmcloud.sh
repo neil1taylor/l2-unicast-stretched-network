@@ -1,16 +1,126 @@
 #!/usr/bin/env bash
 # IBM Cloud CLI idempotent wrappers
 
+VPC_API_VERSION="2026-03-31"
+
+# ── IAM token management (cached with auto-refresh) ──
+_IC_TOKEN=""
+_IC_TOKEN_EXPIRY=0
+
+# Get a valid IAM token, refreshing if expired or within 60s of expiry.
+# Uses ibmcloud CLI oauth-tokens (requires prior ic_login).
+ic_token() {
+  local now
+  now=$(date +%s)
+  if [[ -n "$_IC_TOKEN" && "$now" -lt "$_IC_TOKEN_EXPIRY" ]]; then
+    echo "$_IC_TOKEN"
+    return 0
+  fi
+
+  local token_json token expires_in
+  token_json=$(ibmcloud iam oauth-tokens --output json 2>/dev/null) || {
+    log_error "Failed to refresh IAM token — is ibmcloud logged in?"
+    return 1
+  }
+  token=$(echo "$token_json" | jq -r '.iam_token // empty')
+  if [[ -z "$token" ]]; then
+    log_error "IAM token response missing iam_token field"
+    return 1
+  fi
+
+  # IBM Cloud CLI tokens are valid for 60 min; refresh 60s before expiry
+  expires_in=3600
+  _IC_TOKEN="$token"
+  _IC_TOKEN_EXPIRY=$(( now + expires_in - 60 ))
+
+  echo "$token"
+}
+
+# ── VPC REST API helper ──
+# Usage: vpc_api METHOD PATH [DATA]
+# Checks HTTP status, logs errors, exits non-zero on failure.
+vpc_api() {
+  local method="$1" path="$2" data="${3:-}"
+  local token url response body http_code
+
+  token=$(ic_token) || exit 1
+  url="https://${REGION}.iaas.cloud.ibm.com${path}"
+
+  # Append version + generation if not already in the path
+  if [[ "$url" != *"version="* ]]; then
+    if [[ "$url" == *"?"* ]]; then
+      url="${url}&version=${VPC_API_VERSION}&generation=2"
+    else
+      url="${url}?version=${VPC_API_VERSION}&generation=2"
+    fi
+  fi
+
+  local curl_args=(
+    -s
+    --connect-timeout 15
+    --max-time 60
+    -w '\n%{http_code}'
+    -H "Authorization: $token"
+  )
+
+  if [[ "$method" != "GET" ]]; then
+    curl_args+=(-X "$method")
+  fi
+
+  if [[ -n "$data" ]]; then
+    curl_args+=(-H "Content-Type: application/json" -d "$data")
+  fi
+
+  response=$(curl "${curl_args[@]}" "$url") || {
+    log_error "curl failed for $method $path"
+    return 1
+  }
+
+  # Split response: last line is HTTP status code
+  http_code=$(echo "$response" | tail -1)
+  body=$(echo "$response" | sed '$d')
+
+  if [[ "$http_code" -ge 400 ]]; then
+    local err_msg
+    err_msg=$(echo "$body" | jq -r '.errors[0].message // .message // "unknown error"' 2>/dev/null)
+    log_error "VPC API $method $path → HTTP $http_code: $err_msg"
+    return 1
+  fi
+
+  echo "$body"
+}
+
+# Poll for a resource by name after creation (handles eventual consistency).
+# Usage: _ic_poll_by_name <list_cmd> <jq_filter> <resource_label> [timeout_s]
+_ic_poll_by_name() {
+  local list_cmd="$1" jq_filter="$2" label="$3" timeout="${4:-30}"
+  local interval=5 elapsed=0 result
+
+  while (( elapsed < timeout )); do
+    sleep "$interval"
+    result=$(eval "$list_cmd" 2>/dev/null | jq -r "$jq_filter" | head -1)
+    if [[ -n "$result" ]]; then
+      echo "$result"
+      return 0
+    fi
+    elapsed=$((elapsed + interval))
+  done
+
+  log_error "Failed to find $label after ${timeout}s"
+  return 1
+}
+
 # Login to IBM Cloud
 ic_login() {
   log_info "Logging into IBM Cloud (region: $REGION)"
-  ibmcloud login --apikey "$IC_API_KEY" -r "$REGION" -q
+  ibmcloud login --apikey "$IC_API_KEY" -r "$REGION" -g "$RESOURCE_GROUP" -q 2>/dev/null || \
+    ibmcloud login --apikey "$IC_API_KEY" -r "$REGION" -q
   # Create resource group if it doesn't exist yet
-  if ! ibmcloud resource group "$RESOURCE_GROUP" --output json >/dev/null 2>&1; then
+  if ! ibmcloud resource groups --output json 2>/dev/null | jq -e ".[] | select(.name==\"$RESOURCE_GROUP\")" >/dev/null 2>&1; then
     log_info "Creating resource group '$RESOURCE_GROUP'"
     ibmcloud resource group-create "$RESOURCE_GROUP"
   fi
-  # Target region + resource group (IS plugin needs explicit target)
+  # Ensure region + resource group are targeted (IS plugin needs explicit target)
   ibmcloud target -r "$REGION" -g "$RESOURCE_GROUP" -q
   log_info "Logged in successfully"
 }
@@ -27,8 +137,10 @@ ic_ensure_vpc() {
     log_info "Creating VPC '$name'"
     vpc_id=$(ibmcloud is vpc-create "$name" --output json 2>&1 | jq -r '.id // empty')
     if [[ -z "$vpc_id" ]]; then
-      sleep 3
-      vpc_id=$(ibmcloud is vpcs --output json 2>/dev/null | jq -r ".[] | select(.name==\"$name\") | .id" | head -1)
+      vpc_id=$(_ic_poll_by_name \
+        "ibmcloud is vpcs --output json" \
+        ".[] | select(.name==\"$name\") | .id" \
+        "VPC '$name'")
     fi
     log_info "VPC created: $vpc_id"
   fi
@@ -49,8 +161,10 @@ ic_ensure_subnet() {
     log_info "Creating subnet '$name' ($cidr) in zone $zone"
     subnet_id=$(ibmcloud is subnet-create "$name" "$vpc_id" --zone "$zone" --ipv4-cidr-block "$cidr" --output json 2>&1 | jq -r '.id // empty')
     if [[ -z "$subnet_id" ]]; then
-      sleep 3
-      subnet_id=$(ibmcloud is subnets --output json 2>/dev/null | jq -r ".[] | select(.name==\"$name\" and .vpc.id==\"$vpc_id\") | .id" | head -1)
+      subnet_id=$(_ic_poll_by_name \
+        "ibmcloud is subnets --output json" \
+        ".[] | select(.name==\"$name\" and .vpc.id==\"$vpc_id\") | .id" \
+        "Subnet '$name'")
     fi
     log_info "Subnet created: $subnet_id"
   fi
@@ -70,8 +184,10 @@ ic_ensure_ssh_key() {
     log_info "Uploading SSH key '$name'"
     key_id=$(ibmcloud is key-create "$name" @"$pub_key_file" --output json 2>&1 | jq -r '.id // empty')
     if [[ -z "$key_id" ]]; then
-      sleep 3
-      key_id=$(ibmcloud is keys --output json 2>/dev/null | jq -r ".[] | select(.name==\"$name\") | .id" | head -1)
+      key_id=$(_ic_poll_by_name \
+        "ibmcloud is keys --output json" \
+        ".[] | select(.name==\"$name\") | .id" \
+        "SSH key '$name'")
     fi
     log_info "SSH key uploaded: $key_id"
   fi
@@ -115,9 +231,11 @@ ic_ensure_instance() {
     instance_id=$(ibmcloud is instance-create "$name" "$vpc_id" "$zone" "$profile" "$subnet_id" \
       --image "$image_id" --keys "$key_id" $sg_args --output json 2>&1 | jq -r '.id // empty')
     if [[ -z "$instance_id" ]]; then
-      # Fallback: JSON parse failed, look up by name
-      sleep 5
-      instance_id=$(ibmcloud is instances --output json 2>/dev/null | jq -r ".[] | select(.name==\"$name\") | .id" | head -1)
+      # Fallback: JSON parse failed, poll by name
+      instance_id=$(_ic_poll_by_name \
+        "ibmcloud is instances --output json" \
+        ".[] | select(.name==\"$name\") | .id" \
+        "Instance '$name'" 60)
     fi
     log_info "Instance created: $instance_id"
   fi
@@ -163,32 +281,19 @@ ic_get_private_ip() {
 # Enable IP spoofing on a VNI (virtual network interface)
 ic_enable_ip_spoofing() {
   local instance_id="$1" nic_id="$2"
-  # Get the VNI ID from the instance's primary network attachment
-  local token vni_id
-  token=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
-  vni_id=$(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/instances/${instance_id}?version=2026-03-31&generation=2" \
-    -H "Authorization: $token" | jq -r '.primary_network_attachment.virtual_network_interface.id')
-
-  if [[ -z "$vni_id" || "$vni_id" == "null" ]]; then
-    log_error "Could not find VNI for instance $instance_id"
-    return 1
-  fi
+  local vni_id
+  vni_id=$(ic_get_vni_id "$instance_id")
 
   log_info "Enabling IP spoofing on VNI $vni_id"
-  curl -s -X PATCH "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${vni_id}?version=2026-03-31&generation=2" \
-    -H "Authorization: $token" \
-    -H "Content-Type: application/json" \
-    -d '{"allow_ip_spoofing": true}' >/dev/null
+  vpc_api PATCH "/v1/virtual_network_interfaces/${vni_id}" '{"allow_ip_spoofing": true}' >/dev/null
   log_info "IP spoofing enabled"
 }
 
 # Get VNI ID for an instance
 ic_get_vni_id() {
   local instance_id="$1"
-  local token vni_id
-  token=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
-  vni_id=$(curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/instances/${instance_id}?version=2026-03-31&generation=2" \
-    -H "Authorization: $token" | jq -r '.primary_network_attachment.virtual_network_interface.id')
+  local vni_id
+  vni_id=$(vpc_api GET "/v1/instances/${instance_id}" | jq -r '.primary_network_attachment.virtual_network_interface.id')
 
   if [[ -z "$vni_id" || "$vni_id" == "null" ]]; then
     log_error "Could not find VNI for instance $instance_id"
@@ -201,44 +306,35 @@ ic_get_vni_id() {
 # Disable IP spoofing on a VNI
 ic_disable_ip_spoofing() {
   local instance_id="$1"
-  local token vni_id
-  token=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
+  local vni_id
   vni_id=$(ic_get_vni_id "$instance_id")
 
   log_info "Disabling IP spoofing on VNI $vni_id"
-  curl -s -X PATCH "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${vni_id}?version=2026-03-31&generation=2" \
-    -H "Authorization: $token" \
-    -H "Content-Type: application/json" \
-    -d '{"allow_ip_spoofing": false}' >/dev/null
+  vpc_api PATCH "/v1/virtual_network_interfaces/${vni_id}" '{"allow_ip_spoofing": false}' >/dev/null
   log_info "IP spoofing disabled"
 }
 
 # Get IP spoofing state for an instance's VNI (returns "true" or "false")
 ic_get_ip_spoofing() {
   local instance_id="$1"
-  local token vni_id
-  token=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
+  local vni_id
   vni_id=$(ic_get_vni_id "$instance_id")
 
-  curl -s "https://${REGION}.iaas.cloud.ibm.com/v1/virtual_network_interfaces/${vni_id}?version=2026-03-31&generation=2" \
-    -H "Authorization: $token" | jq -r '.allow_ip_spoofing'
+  vpc_api GET "/v1/virtual_network_interfaces/${vni_id}" | jq -r '.allow_ip_spoofing'
 }
 
 # Reserve a secondary IP on a subnet, bound to a VNI
 ic_reserve_secondary_ip() {
   local subnet_id="$1" address="$2" vni_id="$3"
-  local token result reserved_ip_id
-  token=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
+  local result reserved_ip_id
 
   log_info "Reserving secondary IP $address on subnet $subnet_id for VNI $vni_id"
-  result=$(curl -s -X POST "https://${REGION}.iaas.cloud.ibm.com/v1/subnets/${subnet_id}/reserved_ips?version=2026-03-31&generation=2" \
-    -H "Authorization: $token" \
-    -H "Content-Type: application/json" \
-    -d "{\"address\": \"$address\", \"target\": {\"id\": \"$vni_id\"}}")
+  result=$(vpc_api POST "/v1/subnets/${subnet_id}/reserved_ips" \
+    "{\"address\": \"$address\", \"target\": {\"id\": \"$vni_id\"}}") || return 1
 
   reserved_ip_id=$(echo "$result" | jq -r '.id')
   if [[ -z "$reserved_ip_id" || "$reserved_ip_id" == "null" ]]; then
-    log_error "Failed to reserve IP $address: $(echo "$result" | jq -r '.errors[0].message // "unknown error"')"
+    log_error "Failed to reserve IP $address — unexpected response"
     return 1
   fi
 
@@ -249,12 +345,9 @@ ic_reserve_secondary_ip() {
 # Delete a reserved IP from a subnet
 ic_delete_reserved_ip() {
   local subnet_id="$1" reserved_ip_id="$2"
-  local token
-  token=$(ibmcloud iam oauth-tokens --output json 2>/dev/null | jq -r '.iam_token')
 
   log_info "Deleting reserved IP $reserved_ip_id from subnet $subnet_id"
-  curl -s -X DELETE "https://${REGION}.iaas.cloud.ibm.com/v1/subnets/${subnet_id}/reserved_ips/${reserved_ip_id}?version=2026-03-31&generation=2" \
-    -H "Authorization: $token" >/dev/null
+  vpc_api DELETE "/v1/subnets/${subnet_id}/reserved_ips/${reserved_ip_id}" >/dev/null
   log_info "Reserved IP deleted"
 }
 
@@ -273,9 +366,13 @@ ic_ensure_sg() {
     log_info "Security group '$name' already exists: $sg_id"
   else
     log_info "Creating security group '$name'"
-    ibmcloud is security-group-create "$name" "$vpc_id" >/dev/null 2>&1
-    sleep 2
-    sg_id=$(ibmcloud is security-groups --output json 2>/dev/null | jq -r ".[] | select(.name==\"$name\" and .vpc.id==\"$vpc_id\") | .id" | head -1)
+    sg_id=$(ibmcloud is security-group-create "$name" "$vpc_id" --output json 2>&1 | jq -r '.id // empty')
+    if [[ -z "$sg_id" ]]; then
+      sg_id=$(_ic_poll_by_name \
+        "ibmcloud is security-groups --output json" \
+        ".[] | select(.name==\"$name\" and .vpc.id==\"$vpc_id\") | .id" \
+        "Security group '$name'")
+    fi
     log_info "Security group created: $sg_id"
   fi
   save_state "SG_ID" "$sg_id"

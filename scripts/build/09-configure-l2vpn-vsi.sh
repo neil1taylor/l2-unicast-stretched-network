@@ -16,6 +16,7 @@ source "${SCRIPT_DIR}/../../lib/ibmcloud.sh"
 source "${SCRIPT_DIR}/../../lib/ssh.sh"
 init
 
+require_state L2VPN_VSI_ID L2VPN_PRIVATE_IP SECONDARY_VNI_ID
 if [[ -z "${VMWARE_L2VPN_HOST_IP:-}" ]]; then
   log_error "VMWARE_L2VPN_HOST_IP not set in scripts/build/00-vpc.conf"
   exit 1

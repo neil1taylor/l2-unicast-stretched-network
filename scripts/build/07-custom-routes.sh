@@ -8,6 +8,8 @@ init
 
 ic_login
 
+require_state VPC_ID SUBNET_A_ID L2VPN_PRIVATE_IP
+
 RT_NAME="l2ext-egress-rt"
 
 # Check if routing table already exists

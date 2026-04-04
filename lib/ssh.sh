@@ -9,7 +9,7 @@ run_on_vsi() {
   local ip="$1"
   shift
   # shellcheck disable=SC2086
-  echo "$*" | ssh $SSH_OPTS -i "$SSH_KEY_PATH" ubuntu@"$ip" "sudo bash -s"
+  echo "set -euo pipefail; $*" | ssh $SSH_OPTS -i "$SSH_KEY_PATH" ubuntu@"$ip" "sudo bash -s"
 }
 
 # SCP file to a VPC VSI
@@ -54,7 +54,7 @@ run_on_subnet_a() {
   local ip="$1"
   shift
   # shellcheck disable=SC2086
-  echo "$*" | ssh $SSH_OPTS -i "$SSH_KEY_PATH" -J ubuntu@"$L2VPN_PRIVATE_IP" ubuntu@"$ip" "sudo bash -s"
+  echo "set -euo pipefail; $*" | ssh $SSH_OPTS -i "$SSH_KEY_PATH" -J ubuntu@"$L2VPN_PRIVATE_IP" ubuntu@"$ip" "sudo bash -s"
 }
 
 # Verify a Subnet A VSI is reachable (via L2 VPN VSI)
