@@ -4,13 +4,14 @@
 # Login to IBM Cloud
 ic_login() {
   log_info "Logging into IBM Cloud (region: $REGION)"
-  ibmcloud login --apikey "$IC_API_KEY" -r "$REGION" -g "$RESOURCE_GROUP" -q
-  # Create resource group if login couldn't target it
-  if ! ibmcloud target --output json 2>/dev/null | jq -e '.resource_group.name' >/dev/null 2>&1; then
+  ibmcloud login --apikey "$IC_API_KEY" -r "$REGION" -q
+  # Create resource group if it doesn't exist yet
+  if ! ibmcloud resource group "$RESOURCE_GROUP" --output json >/dev/null 2>&1; then
     log_info "Creating resource group '$RESOURCE_GROUP'"
     ibmcloud resource group-create "$RESOURCE_GROUP"
-    ibmcloud target -r "$REGION" -g "$RESOURCE_GROUP" -q
   fi
+  # Target region + resource group (IS plugin needs explicit target)
+  ibmcloud target -r "$REGION" -g "$RESOURCE_GROUP" -q
   log_info "Logged in successfully"
 }
 
