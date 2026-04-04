@@ -7,3 +7,4 @@
 # Sensitive variable overrides
 *.auto.tfvars
 secret.tfvars
+env.sh
