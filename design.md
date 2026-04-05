@@ -66,8 +66,8 @@ This document uses networking terms that may not be familiar to all readers. Thi
 |------|---------|
 | **CIDR (Classless Inter-Domain Routing)** | A notation for IP address ranges. `192.168.10.0/24` means "the first 24 bits are the network prefix" — so the range is 192.168.10.0 through 192.168.10.255 (256 addresses). `/32` means a single host address. |
 | **Subnet** | A range of IP addresses that share a common prefix. Hosts on the same subnet can communicate at L2 (via ARP + switching) without needing a router. |
-| **Next hop** | The IP address of the next router to forward a packet to. When a routing table says `192.168.10.4/32 via 192.168.20.1`, the next hop is 192.168.20.1. |
-| **Longest-prefix match** | How routers choose between overlapping routes. If both `192.168.10.0/24` and `192.168.10.4/32` match a destination, the `/32` wins because it's more specific (longer prefix). This is how /32 return routes override the /24 bridge route. |
+| **Next hop** | The IP address of the next router to forward a packet to. When a routing table says `192.168.10.5/32 via 192.168.20.1`, the next hop is 192.168.20.1. |
+| **Longest-prefix match** | How routers choose between overlapping routes. If both `192.168.10.0/24` and `192.168.10.5/32` match a destination, the `/32` wins because it's more specific (longer prefix). This is how /32 return routes override the /24 bridge route. |
 | **IP forwarding** | When a Linux host receives a packet destined for another IP, it can either drop it (default) or forward it to the next hop (when `sysctl net.ipv4.ip_forward=1`). The L2 VPN VSI has forwarding enabled because it acts as a router between subnets. |
 | **Custom route / egress CR** | A VPC routing rule that overrides default routing. An egress custom route intercepts outbound traffic and redirects it — e.g., "all traffic from Subnet A goes via the L2 VPN VSI." However, custom routes do NOT fire for same-subnet destinations. |
 
@@ -204,7 +204,7 @@ VPC Subnet A (192.168.10.0/24) and VMware's workload segment share the same CIDR
 
 #### VPC Fabric Behavior
 
-When test-vsi-1 (192.168.10.4) sends a packet to 192.168.10.50, VPC fabric sees `.50` as a same-subnet destination and handles it at L2 — it never consults the routing table or egress custom routes. Since no VSI on Subnet A owns `.50`, VPC drops the packet. This is by design: **the VPC fabric decides how to handle a packet based on the destination IP, not the guest's routing table.** If the destination falls within the subnet's CIDR, VPC handles it at L2.
+When test-vsi-1 (192.168.10.5) sends a packet to 192.168.10.50, VPC fabric sees `.50` as a same-subnet destination and handles it at L2 — it never consults the routing table or egress custom routes. Since no VSI on Subnet A owns `.50`, VPC drops the packet. This is by design: **the VPC fabric decides how to handle a packet based on the destination IP, not the guest's routing table.** If the destination falls within the subnet's CIDR, VPC handles it at L2.
 
 This was verified by testing every guest-side routing approach — none bypass the fabric:
 
@@ -339,20 +339,21 @@ iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.253 -j DROP
 2. iptables PREROUTING: TEE copies packet to gateway 192.168.10.253 (VMware L2 VPN Host br0 IP)
 3. TEE copy routes via `192.168.10.0/24 dev br0` → ARP resolves .253 on vxlan0 → copy goes to VMware
 4. iptables DROP discards the original (kernel never accepts .50 locally)
-5. VMware VM-A receives packet (src=.4, dst=.50), processes and replies
-6. Reply (src=.50, dst=.4) → VMware bridge → vxlan0 → L2 VPN VSI → /32 route → VPC gateway → test-vsi-1
+5. VMware VM-A receives packet (src=.5, dst=.50), processes and replies
+6. Reply (src=.50, dst=.5) → VMware bridge → vxlan0 → L2 VPN VSI → /32 dev ens9 → VPC fabric → test-vsi-1
 
 **Requirements:**
-1. ARP for VMware bridge IP (192.168.10.253) must be resolved on br0 via vxlan0 BEFORE adding TEE rules
+1. ARP for VMware bridge IP (192.168.10.253) must be resolved on br0 via vxlan0 BEFORE adding TEE rules — the bridge setup script pre-populates this with a ping
 2. ICMP `send_redirects` must be disabled on br0 and all — otherwise intermediate nodes send ICMP redirects that cause first-packet loss
-3. **Static ARP entries on VMware hosts** — Linux `proxy_arp` does not work when ARP arrives and exits on the same interface (br0). VMware VMs and the L2 VPN Host need permanent ARP entries mapping VPC Subnet A VSI IPs to the VPC br0 MAC (`ip neigh replace <vsi-ip> lladdr <vpc-br0-mac> dev br0 nud permanent`). Without this, VMware→VPC traffic fails because ARP for the VSI IPs is never answered on the VMware side.
+3. **Proxy ARP on br0** — enabled so VMware hosts can resolve VPC VSI IPs. Linux proxy ARP responds when the route for the requested IP points to a *different* interface than the one the ARP arrived on. Since /32 routes for VPC VSIs point to ens9 (not br0), the kernel responds to VMware-side ARPs on br0 with the bridge MAC. No static ARP entries needed.
+4. **/32 routes must use `dev ens9`** (not `via gateway dev br0`) — this is what makes proxy ARP work (different interface condition). The route daemon creates these automatically.
 
 **Why this approach avoids VPC detection:**
 The ip rule priority test proved VPC monitors the kernel's FIB/routing state. But iptables TEE+DROP operates in the **netfilter** layer, which is separate from the routing tables. VPC's hypervisor introspection does not appear to monitor netfilter rules.
 
-**Adding new VMware VMs:** Reserve the new VM's IP on the secondary VNI (VPC API), add a TEE+DROP rule on ens9.
+**Adding new VMware VMs:** Reserve the new VM's IP on the secondary VNI (VPC API), add a TEE+DROP rule on ens9, and add the IP to `TEE_DEST_IPS` in `/etc/l2ext/l2ext.conf`. **Limit: 8 IPs per VNI** (1 primary + 7 secondary). Scale beyond this with additional VNIs.
 
-**Adding new VPC VSIs:** The /32 route daemon adds the return route automatically. A static ARP entry (VSI IP → VPC br0 MAC) must be added on all VMware hosts.
+**Adding new VPC VSIs:** The /32 route daemon picks up new VSIs automatically within one poll cycle (60s). Proxy ARP on br0 handles VMware-side ARP resolution — no manual ARP entries needed.
 
 ---
 
@@ -493,8 +494,8 @@ The WireGuard outer transport uses 10.134.159.122 (classic VLAN 832 on ens192) a
 VPC (eu-de)                                  VMware On-Premises
 ─────────────────────────────────            ──────────────────────────────
 Subnet A  192.168.10.0/24                    Workload Segment  192.168.10.0/24
-  test-vsi-1  192.168.10.4 (VPC-assigned)       VM-A  192.168.10.50
-  test-vsi-2  192.168.10.5 (VPC-assigned)       VM-B  192.168.10.60
+  test-vsi-1  192.168.10.5 (VPC-assigned)       VM-A  192.168.10.50
+  test-vsi-2  192.168.10.6 (VPC-assigned)       VM-B  192.168.10.60
   Egress CR 0.0.0.0/0 → L2 VPN VSI
                                              L2 VPN Host (Ubuntu, 2 NICs)
 Subnet B  192.168.20.0/24 (transit)               ens192: 10.134.159.122 (classic VLAN 832) │
@@ -1057,7 +1058,7 @@ ping -M do -s 8972 10.134.159.122   # 8972 + 28 = 9000
 |---|---|---|
 | Ping fails, no ARP reply | Bridge not forwarding or interface not attached to br0 | `ip link set ens3 master br0 && ip link set br0 up` |
 | Subnet A VSI can't ping VMware VM directly | VPC fabric handles 192.168.10.x at L2 — egress CR never fires for same-subnet destinations | By design: route through L2 VPN VSI (192.168.10.254) which bridges to VMware |
-| Return traffic (VMware → Subnet A) fails | Missing /32 route on L2 VPN VSI, or route daemon not running | Check `systemctl status l2vpn-route-daemon` and `journalctl -u l2vpn-route-daemon`. Manual fix: `ip route add 192.168.10.4/32 via 192.168.20.1` |
+| Return traffic (VMware → Subnet A) fails | Missing /32 route on L2 VPN VSI, or route daemon not running | Check `systemctl status l2vpn-route-daemon` and `journalctl -u l2vpn-route-daemon`. Manual fix: `ip route add 192.168.10.5/32 via 192.168.20.1` |
 | L2 VPN VSI can't ARP for VMware VMs | Overlay IP on br0 is /32 instead of /24 — kernel has no source IP for ARP | Must use `/24` address: `ip addr add 192.168.10.254/24 dev br0`. The /32 return routes override the connected /24 route for VPC IPs |
 | WireGuard tunnel ping fails | SG blocking UDP 51820 | Add SG rule for UDP 51820 from remote IP |
 | VXLAN over WireGuard not working | WireGuard tunnel not up, or VXLAN endpoints not using WG IPs | Verify `wg show` on both sides; VXLAN must use 172.16.255.x not underlay IPs |

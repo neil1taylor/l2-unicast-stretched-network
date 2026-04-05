@@ -180,6 +180,8 @@ UNDERLAY_MTU=${UNDERLAY_MTU}
 BRIDGE_IP=${L2VPN_PRIVATE_IP}/24
 BRIDGE_OVERLAY_IP=192.168.10.254/24
 GATEWAY=${GATEWAY}
+VMWARE_BRIDGE_IP=192.168.10.253
+TEE_DEST_IPS="${VMWARE_VM_A_IP} ${VMWARE_VM_B_IP} 192.168.10.253"
 CONF
 "
 
@@ -226,8 +228,17 @@ ip link set br0 up
 
 ip addr flush dev \$IFACE
 ip addr add \$BRIDGE_IP dev br0
-ip route add default via \$GATEWAY dev br0 2>/dev/null || true
 ip addr add \$BRIDGE_OVERLAY_IP dev br0 2>/dev/null || true
+
+# ── Routing ──
+# Default route via VMware bridge — all forwarded internet traffic goes through
+# the tunnel to VMware T1/T0. Management traffic uses explicit routes via VPC.
+ip route add default via \$VMWARE_BRIDGE_IP dev br0 2>/dev/null || true
+ip route add 10.0.0.0/8 via \$GATEWAY dev br0 2>/dev/null || true
+ip route add 161.26.0.0/16 via \$GATEWAY dev br0 2>/dev/null || true
+ip route add 166.8.0.0/14 via \$GATEWAY dev br0 2>/dev/null || true
+ip route add 169.254.169.254/32 via \$GATEWAY dev br0 2>/dev/null || true
+
 sysctl -w net.ipv4.conf.br0.send_redirects=0
 
 # Enable proxy ARP on br0 so VMware hosts can resolve VPC VSI IPs.
@@ -241,6 +252,32 @@ sysctl -w net.ipv4.conf.br0.proxy_arp=1
 SUBNET_A_IFACE=\$(ip -o link show | awk -F': ' '/^[0-9]+: e/{print \$2}' | grep -v \"\$IFACE\" | head -1)
 if [[ -n \"\$SUBNET_A_IFACE\" ]]; then
   ip route del 192.168.10.0/24 dev \$SUBNET_A_IFACE 2>/dev/null || true
+fi
+
+# ── Policy routing for internet replies ──
+# Internet replies (src not in 192.168.10.0/24) arriving on br0 via the tunnel
+# must return via Subnet B gateway for symmetric VPC paths. Without this, VPC
+# drops TCP replies that arrive on ens9 (different interface than the request).
+# VMware VM replies (src in 192.168.10.0/24) are NOT marked — they use ens9.
+ip route add default via \$GATEWAY dev br0 table 200 2>/dev/null || true
+ip rule add fwmark 200 table 200 priority 100 2>/dev/null || true
+iptables -t mangle -C PREROUTING -i br0 ! -s 192.168.10.0/24 -d 192.168.10.0/24 -j MARK --set-mark 200 2>/dev/null || \
+  iptables -t mangle -A PREROUTING -i br0 ! -s 192.168.10.0/24 -d 192.168.10.0/24 -j MARK --set-mark 200
+
+# ── TEE+DROP for same-subnet forwarding ──
+# VPC fabric delivers packets for reserved VMware IPs to the Subnet A NIC (ens9).
+# TEE copies each packet to the VMware bridge via br0/vxlan0, then DROP discards
+# the local copy so the kernel never accepts it.
+if [[ -n \"\$SUBNET_A_IFACE\" && -n \"\$TEE_DEST_IPS\" ]]; then
+  # Pre-populate ARP for VMware bridge
+  ping -c1 -W3 \$VMWARE_BRIDGE_IP >/dev/null 2>&1 || true
+
+  for dst_ip in \$TEE_DEST_IPS; do
+    iptables -t mangle -C PREROUTING -i \$SUBNET_A_IFACE -d \$dst_ip -j TEE --gateway \$VMWARE_BRIDGE_IP 2>/dev/null || \
+      iptables -t mangle -A PREROUTING -i \$SUBNET_A_IFACE -d \$dst_ip -j TEE --gateway \$VMWARE_BRIDGE_IP
+    iptables -t mangle -C PREROUTING -i \$SUBNET_A_IFACE -d \$dst_ip -j DROP 2>/dev/null || \
+      iptables -t mangle -A PREROUTING -i \$SUBNET_A_IFACE -d \$dst_ip -j DROP
+  done
 fi
 
 echo \"L2 extension bridge setup complete at \$(date)\"
@@ -303,7 +340,7 @@ run_on_vsi "$L2VPN_PRIVATE_IP" "
 log_info "Waiting for initial route reconciliation..."
 sleep 10
 
-ROUTE_COUNT=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ip route show | grep -c '/32 via ${GATEWAY}'" 2>/dev/null || echo "0")
+ROUTE_COUNT=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ip route show | grep -c 'dev ${SECONDARY_IFACE} scope link'" 2>/dev/null || echo "0")
 DAEMON_STATUS=$(run_on_vsi "$L2VPN_PRIVATE_IP" "systemctl is-active l2vpn-route-daemon" 2>/dev/null || echo "unknown")
 
 if [[ "$DAEMON_STATUS" == "active" ]]; then

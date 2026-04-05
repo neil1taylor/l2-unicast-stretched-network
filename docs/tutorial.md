@@ -406,7 +406,7 @@ ssh -i state/l2ext_key ubuntu@192.168.20.4 "ip route show | grep '/32 via'"
 1. Installs WireGuard and bridge utilities
 2. Creates the WireGuard tunnel (wg0) and peers with the VPC side
 3. Creates the VXLAN tunnel + bridge (ens224 + vxlan0 → br0)
-4. Adds static ARP entries for VPC Subnet A VSIs on the VMware bridge and VMs
+4. Enables proxy ARP on br0 so VMware hosts can resolve VPC VSI IPs
 5. Disables ICMP redirects
 
 ```bash
@@ -417,7 +417,7 @@ bash scripts/build/11-configure-vmware-tunnel.sh
 ```
 [PASS]  WireGuard tunnel UP
 [PASS]  VMware-side VXLAN bridge configured
-[INFO]    Static ARP: VPC Subnet A VSIs → VPC br0 MAC on all VMware hosts
+[INFO]    Proxy ARP enabled on br0 for VMware-side ARP resolution
 ```
 
 **Verify:**
