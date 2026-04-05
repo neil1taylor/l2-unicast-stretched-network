@@ -1,0 +1,48 @@
+<div class="system-section">
+    <h3>Interfaces</h3>
+    <table>
+        <tr><th>Name</th><th>State</th><th>Addresses</th></tr>
+        {% for iface in info.interfaces %}
+        <tr>
+            <td><code>{{ iface.name }}</code></td>
+            <td>
+                {% if iface.state == "UP" or iface.state == "UNKNOWN" %}
+                    <span class="dot dot-healthy"></span>
+                {% elif iface.state == "DOWN" %}
+                    <span class="dot dot-down"></span>
+                {% else %}
+                    <span class="dot dot-degraded"></span>
+                {% endif %}
+                {{ iface.state }}
+            </td>
+            <td>
+                {% for addr in iface.addresses %}
+                    <code>{{ addr }}</code>{% if not loop.last %}, {% endif %}
+                {% endfor %}
+            </td>
+        </tr>
+        {% endfor %}
+    </table>
+</div>
+
+<div class="system-section">
+    <h3>Routes</h3>
+    <table>
+        <tr><th>Route</th></tr>
+        {% for route in info.routes %}
+        <tr><td><code>{{ route.rule }}</code></td></tr>
+        {% endfor %}
+    </table>
+</div>
+
+{% if info.iptables_mangle %}
+<div class="system-section">
+    <h3>iptables mangle (PREROUTING)</h3>
+    <table>
+        <tr><th>Rule</th></tr>
+        {% for rule in info.iptables_mangle %}
+        <tr><td><code>{{ rule.rule }}</code></td></tr>
+        {% endfor %}
+    </table>
+</div>
+{% endif %}

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from app.health import collect_all, collect_network_peers, collect_route_daemon_logs
+from app.health import collect_all, collect_network_peers, collect_route_daemon_logs, collect_system_info
 
 router = APIRouter()
 
@@ -56,6 +56,22 @@ async def route_daemon_logs_fragment(request: Request, lines: int = 30):
         request,
         "fragments/route_daemon.html",
         {"logs": logs},
+    )
+
+
+@router.get("/api/system")
+async def get_system_info(request: Request):
+    return collect_system_info()
+
+
+@router.get("/system/info", response_class=HTMLResponse)
+async def system_info_fragment(request: Request):
+    info = collect_system_info()
+    templates = request.app.state.templates
+    return templates.TemplateResponse(
+        request,
+        "fragments/system_info.html",
+        {"info": info},
     )
 
 

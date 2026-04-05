@@ -8,6 +8,15 @@
     {% include "fragments/health_card.html" %}
 </div>
 
+<h2>System</h2>
+<p class="muted">Network interfaces, routing table, and iptables rules.</p>
+<div id="system-info"
+     hx-get="/system/info"
+     hx-trigger="load, every 30s"
+     hx-swap="innerHTML">
+    <p>Loading...</p>
+</div>
+
 <h2>Network Peers</h2>
 <p class="muted">IPs and MACs visible on the bridge — local (this side) and remote (via tunnel).</p>
 <div id="network-peers"

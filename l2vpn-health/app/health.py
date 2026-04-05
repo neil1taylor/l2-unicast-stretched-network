@@ -191,6 +191,52 @@ def collect_route_daemon_logs(lines: int = 30) -> list[str]:
     return [line for line in result.stdout.strip().split("\n") if line]
 
 
+def collect_interfaces() -> list[dict]:
+    """Collect all network interfaces with IPs."""
+    result = _run(["ip", "-br", "addr", "show"])
+    interfaces = []
+    for line in result.stdout.strip().split("\n"):
+        if not line:
+            continue
+        parts = line.split()
+        name = parts[0]
+        state = parts[1] if len(parts) > 1 else ""
+        addrs = parts[2:] if len(parts) > 2 else []
+        interfaces.append({"name": name, "state": state, "addresses": addrs})
+    return interfaces
+
+
+def collect_routes() -> list[dict]:
+    """Collect all routes."""
+    result = _run(["ip", "route", "show"])
+    routes = []
+    for line in result.stdout.strip().split("\n"):
+        if not line:
+            continue
+        routes.append({"rule": line})
+    return routes
+
+
+def collect_iptables_mangle() -> list[dict]:
+    """Collect iptables mangle PREROUTING rules (TEE+DROP forwarding)."""
+    result = _run(["iptables", "-t", "mangle", "-L", "PREROUTING", "-n", "--line-numbers"])
+    rules = []
+    for line in result.stdout.strip().split("\n"):
+        if not line or line.startswith("Chain") or line.startswith("num"):
+            continue
+        rules.append({"rule": line})
+    return rules
+
+
+def collect_system_info() -> dict:
+    """Collect full system network info."""
+    return {
+        "interfaces": collect_interfaces(),
+        "routes": collect_routes(),
+        "iptables_mangle": collect_iptables_mangle(),
+    }
+
+
 def collect_all(role: str, service_names: list[str]) -> HealthResponse:
     components: dict = {}
 
