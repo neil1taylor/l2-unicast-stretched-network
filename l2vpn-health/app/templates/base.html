@@ -15,6 +15,10 @@
         <a href="/logs" class="{% if active == 'logs' %}active{% endif %}">Logs</a>
         <a href="/config" class="{% if active == 'config' %}active{% endif %}">Config</a>
         <a href="/services" class="{% if active == 'services' %}active{% endif %}">Services</a>
+        {% if peer_url %}
+        <span class="nav-spacer"></span>
+        <a href="{{ peer_url }}" target="_blank" class="peer-link">{% if role == 'vpc' %}VMware{% else %}VPC{% endif %} &#8599;</a>
+        {% endif %}
     </nav>
     <main>
         {% block content %}{% endblock %}

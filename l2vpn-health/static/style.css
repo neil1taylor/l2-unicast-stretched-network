@@ -158,6 +158,8 @@ input[type="text"] {
 }
 .role-vpc { background: #0f3460; color: #4fc3f7; }
 .role-vmware { background: #1b5e20; color: #81c784; }
+.nav-spacer { flex-grow: 1; }
+.peer-link { margin-left: auto; border: 1px solid var(--border); }
 .system-section { margin-bottom: 1.5rem; }
 .system-section h3 { margin-bottom: 0.5rem; color: var(--text-muted); font-size: 0.95rem; }
 code { background: var(--bg); padding: 0.1rem 0.3rem; border-radius: 3px; font-size: 0.85rem; }

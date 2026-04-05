@@ -68,6 +68,18 @@ def create_app(
             )
         return credentials.username
 
+    # Determine peer device URL
+    if role == "vpc" and vmware_api_url:
+        peer_url = vmware_api_url
+    elif role == "vmware":
+        # Read WireGuard peer endpoint to find VPC IP
+        conf = ConfigManager(config_dir=config_dir).read_config()
+        peer_endpoint = conf.wireguard.peer_endpoint  # e.g. "192.168.20.4:51820"
+        peer_ip = peer_endpoint.split(":")[0] if peer_endpoint else ""
+        peer_url = f"https://{peer_ip}" if peer_ip else ""
+    else:
+        peer_url = ""
+
     app.state.config_manager = config_manager
     app.state.rollback_manager = rollback_manager
     app.state.role = role
@@ -76,6 +88,11 @@ def create_app(
     app.state.vmware_api_auth = _load_vmware_credentials(config_dir) if role == "vpc" else None
     app.state.templates = templates
     app.state.verify_auth = verify_auth
+    app.state.peer_url = peer_url
+
+    # Make role and peer_url available to all templates
+    templates.env.globals["role"] = role
+    templates.env.globals["peer_url"] = peer_url
 
     @app.get("/")
     async def root():
