@@ -8,14 +8,15 @@ source "${PROJECT_ROOT}/lib/common.sh"
 source "${PROJECT_ROOT}/lib/ssh.sh"
 
 load_env
+load_config
 load_state
 
 HEALTH_DIR="${PROJECT_ROOT}/l2vpn-health"
 
-log "=== Stage 12: Deploy L2 VPN Health Server ==="
+log_info "=== Stage 12: Deploy L2 VPN Health Server ==="
 
 # --- VPC VSI ---
-log "Deploying health server to VPC VSI (${L2VPN_PRIVATE_IP})..."
+log_info "Deploying health server to VPC VSI (${L2VPN_PRIVATE_IP})..."
 
 # Copy health app to VSI
 scp_to_vsi "${L2VPN_PRIVATE_IP}" "${HEALTH_DIR}" "/tmp/l2vpn-health"
@@ -31,16 +32,16 @@ run_on_vsi "${L2VPN_PRIVATE_IP}" "
 VPC_HEALTH_PASS=$(run_on_vsi "${L2VPN_PRIVATE_IP}" "cat /etc/l2ext/health-auth.conf | cut -d: -f2")
 save_state "VPC_HEALTH_PASS" "$VPC_HEALTH_PASS"
 
-log "VPC VSI health server deployed."
+log_info "VPC VSI health server deployed."
 
 # --- VMware Host ---
-log "Deploying health server to VMware host (${VMWARE_L2VPN_HOST_IP})..."
+log_info "Deploying health server to VMware host (${VMWARE_L2VPN_HOST_IP})..."
 
 # Copy via jump host: first to VPC VSI, then to VMware
 scp_to_vsi "${L2VPN_PRIVATE_IP}" "${HEALTH_DIR}" "/tmp/l2vpn-health-vmware"
 
 run_on_vsi "${L2VPN_PRIVATE_IP}" "
-    scp -r ${SSH_OPTS} /tmp/l2vpn-health-vmware ${VMWARE_SSH_USER:-ubuntu}@${VMWARE_L2VPN_HOST_IP}:/tmp/l2vpn-health
+    scp -r -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR /tmp/l2vpn-health-vmware ${VMWARE_SSH_USER}@${VMWARE_L2VPN_HOST_IP}:/tmp/l2vpn-health
     rm -rf /tmp/l2vpn-health-vmware
 "
 
@@ -51,14 +52,14 @@ run_on_vmware "
     rm -rf /tmp/l2vpn-health
 "
 
-log "VMware host health server deployed."
+log_info "VMware host health server deployed."
 
 # --- Verify ---
-log "Verifying health endpoints..."
+log_info "Verifying health endpoints..."
 sleep 3
 
 VPC_HEALTH=$(run_on_vsi "${L2VPN_PRIVATE_IP}" "curl -sk https://localhost/api/health -u admin:${VPC_HEALTH_PASS}")
 VPC_STATUS=$(echo "$VPC_HEALTH" | jq -r '.overall')
-log "VPC health: ${VPC_STATUS}"
+log_info "VPC health: ${VPC_STATUS}"
 
-log "=== Stage 12 complete ==="
+log_info "=== Stage 12 complete ==="

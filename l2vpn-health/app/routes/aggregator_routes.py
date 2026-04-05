@@ -20,8 +20,12 @@ async def get_health_all(request: Request):
 
     if vmware_url:
         try:
+            vmware_auth = request.app.state.vmware_api_auth
             async with httpx.AsyncClient(verify=False, timeout=10.0) as client:
-                resp = await client.get(f"{vmware_url}/api/health")
+                resp = await client.get(
+                    f"{vmware_url}/api/health",
+                    auth=vmware_auth,
+                )
                 if resp.status_code == 200:
                     result["vmware"] = resp.json()
                 else:

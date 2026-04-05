@@ -25,6 +25,16 @@ def _load_credentials(config_dir: str) -> tuple[str, str]:
     return username, password
 
 
+def _load_vmware_credentials(config_dir: str) -> Optional[tuple[str, str]]:
+    """Load VMware host health API credentials for aggregator calls."""
+    auth_path = Path(config_dir) / "vmware-health-auth.conf"
+    if not auth_path.exists():
+        return None
+    line = auth_path.read_text().strip().split("\n")[0]
+    username, _, password = line.partition(":")
+    return username, password
+
+
 def create_app(
     config_dir: str = "/etc/l2ext",
     role: str = "vpc",
@@ -63,6 +73,7 @@ def create_app(
     app.state.role = role
     app.state.service_names = service_names
     app.state.vmware_api_url = vmware_api_url
+    app.state.vmware_api_auth = _load_vmware_credentials(config_dir) if role == "vpc" else None
     app.state.templates = templates
     app.state.verify_auth = verify_auth
 

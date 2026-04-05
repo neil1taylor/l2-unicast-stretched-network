@@ -48,7 +48,7 @@ if [[ "$ROLE" == "vpc" ]]; then
     SERVICE_NAMES="l2vpn-vsi-bridge,l2vpn-route-daemon"
     AFTER_UNIT="l2vpn-vsi-bridge.service"
 else
-    SERVICE_NAMES="l2vpn-vsi-bridge"
+    SERVICE_NAMES=""
     AFTER_UNIT="network-online.target"
 fi
 

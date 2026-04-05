@@ -119,6 +119,8 @@ def collect_routing() -> RoutingHealth:
 def collect_services(service_names: list[str]) -> dict[str, str]:
     result = {}
     for name in service_names:
+        if not name:
+            continue
         proc = _run(["systemctl", "is-active", name])
         result[name] = proc.stdout.strip() or "unknown"
     return result
@@ -139,7 +141,8 @@ def collect_all(role: str, service_names: list[str]) -> HealthResponse:
     if br:
         components["bridge"] = br
 
-    components["routing"] = collect_routing()
+    if role == "vpc":
+        components["routing"] = collect_routing()
     services = collect_services(service_names)
 
     return HealthResponse(
