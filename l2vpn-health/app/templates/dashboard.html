@@ -7,4 +7,26 @@
      hx-swap="innerHTML">
     {% include "fragments/health_card.html" %}
 </div>
+
+<h2>Network Peers</h2>
+<p class="muted">IPs and MACs visible on the bridge — local (this side) and remote (via tunnel).</p>
+<div id="network-peers"
+     hx-get="/network/peers"
+     hx-trigger="every 10s"
+     hx-swap="innerHTML">
+    <p>Loading...</p>
+</div>
+
+<h2>Route Daemon
+    <button hx-get="/route-daemon/logs?lines=30"
+            hx-target="#route-daemon-logs"
+            hx-swap="innerHTML"
+            style="font-size: 0.8rem; margin-left: 0.5rem;">Refresh</button>
+</h2>
+<div id="route-daemon-logs"
+     hx-get="/route-daemon/logs?lines=30"
+     hx-trigger="load, every 30s"
+     hx-swap="innerHTML">
+    <p>Loading...</p>
+</div>
 {% endblock %}

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from app.health import collect_all
+from app.health import collect_all, collect_network_peers, collect_route_daemon_logs
 
 router = APIRouter()
 
@@ -24,6 +24,38 @@ async def health_dashboard_fragment(request: Request):
         request,
         "fragments/health_card.html",
         {"devices": devices},
+    )
+
+
+@router.get("/api/network/peers")
+async def get_network_peers(request: Request):
+    return collect_network_peers()
+
+
+@router.get("/api/route-daemon/logs")
+async def get_route_daemon_logs(request: Request, lines: int = 30):
+    return {"logs": collect_route_daemon_logs(lines)}
+
+
+@router.get("/network/peers", response_class=HTMLResponse)
+async def network_peers_fragment(request: Request):
+    peers = collect_network_peers()
+    templates = request.app.state.templates
+    return templates.TemplateResponse(
+        request,
+        "fragments/network_peers.html",
+        {"peers": peers},
+    )
+
+
+@router.get("/route-daemon/logs", response_class=HTMLResponse)
+async def route_daemon_logs_fragment(request: Request, lines: int = 30):
+    logs = collect_route_daemon_logs(lines)
+    templates = request.app.state.templates
+    return templates.TemplateResponse(
+        request,
+        "fragments/route_daemon.html",
+        {"logs": logs},
     )
 
 

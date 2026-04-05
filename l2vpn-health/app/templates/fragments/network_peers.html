@@ -1,0 +1,20 @@
+<table>
+    <tr><th>IP</th><th>MAC</th><th>Side</th><th>Port</th><th>ARP State</th></tr>
+    {% for peer in peers %}
+    <tr>
+        <td>{{ peer.ip or "-" }}</td>
+        <td><code>{{ peer.mac }}</code></td>
+        <td>
+            {% if peer.side == "remote" %}
+                <span class="dot dot-healthy"></span> remote (tunnel)
+            {% elif peer.side == "local" %}
+                <span class="dot dot-degraded"></span> local
+            {% else %}
+                <span class="dot dot-unreachable"></span> unknown
+            {% endif %}
+        </td>
+        <td>{{ peer.port or "-" }}</td>
+        <td>{{ peer.state or "-" }}</td>
+    </tr>
+    {% endfor %}
+</table>

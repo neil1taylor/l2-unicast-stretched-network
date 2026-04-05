@@ -126,6 +126,71 @@ def collect_services(service_names: list[str]) -> dict[str, str]:
     return result
 
 
+def collect_network_peers() -> list[dict]:
+    """Collect bridge FDB + ARP to build a table of known peers with IP, MAC, and side."""
+    # Get ARP table for IP→MAC mapping
+    arp_result = _run(["ip", "neigh", "show", "dev", "br0"])
+    arp_map: dict[str, dict] = {}
+    for line in arp_result.stdout.strip().split("\n"):
+        if not line:
+            continue
+        parts = line.split()
+        ip = parts[0]
+        mac = ""
+        state = ""
+        for i, p in enumerate(parts):
+            if p == "lladdr" and i + 1 < len(parts):
+                mac = parts[i + 1]
+            if p in ("REACHABLE", "STALE", "DELAY", "PROBE", "FAILED", "NOARP", "PERMANENT"):
+                state = p
+        if mac:
+            arp_map[mac] = {"ip": ip, "mac": mac, "state": state}
+
+    # Get bridge FDB for MAC→port mapping (which side)
+    fdb_result = _run(["bridge", "fdb", "show", "br", "br0"])
+    fdb_ports: dict[str, str] = {}
+    for line in fdb_result.stdout.strip().split("\n"):
+        if not line or "permanent" in line:
+            continue
+        if line.startswith("00:00:00:00:00:00"):
+            continue
+        parts = line.split()
+        mac = parts[0]
+        dev = ""
+        for i, p in enumerate(parts):
+            if p == "dev" and i + 1 < len(parts):
+                dev = parts[i + 1]
+                break
+        if mac not in fdb_ports and dev:
+            fdb_ports[mac] = dev
+
+    # Merge: every known MAC gets an entry
+    peers = {}
+    for mac, info in arp_map.items():
+        port = fdb_ports.get(mac, "")
+        side = "remote" if port == "vxlan0" else "local" if port else "unknown"
+        peers[mac] = {"ip": info["ip"], "mac": mac, "port": port, "side": side, "state": info["state"]}
+
+    # Add FDB-only entries (MACs seen on bridge but no ARP entry yet)
+    for mac, port in fdb_ports.items():
+        if mac not in peers:
+            side = "remote" if port == "vxlan0" else "local"
+            peers[mac] = {"ip": "", "mac": mac, "port": port, "side": side, "state": ""}
+
+    return sorted(peers.values(), key=lambda p: (p["side"], p["ip"] or p["mac"]))
+
+
+def collect_route_daemon_logs(lines: int = 30) -> list[str]:
+    """Collect recent route daemon journal entries."""
+    result = _run(
+        ["journalctl", "-u", "l2vpn-route-daemon", "-n", str(lines), "--no-pager", "-o", "short"],
+        timeout=10,
+    )
+    if result.returncode != 0:
+        return []
+    return [line for line in result.stdout.strip().split("\n") if line]
+
+
 def collect_all(role: str, service_names: list[str]) -> HealthResponse:
     components: dict = {}
 
