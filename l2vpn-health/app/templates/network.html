@@ -12,6 +12,15 @@
     <p>Loading...</p>
 </div>
 
+<h2>VNI Management</h2>
+<p class="muted">VMware VM auto-discovery, secondary VNI IPs, and TEE+DROP forwarding rules.</p>
+<div id="vni-info"
+     hx-get="/vni/info"
+     hx-trigger="load, every 15s"
+     hx-swap="innerHTML">
+    <p>Loading...</p>
+</div>
+
 <h2>Managed /32 Routes</h2>
 <p class="muted">Host routes on Subnet A NIC, maintained by the route daemon for return traffic to VPC VSIs.</p>
 <div id="managed-routes"

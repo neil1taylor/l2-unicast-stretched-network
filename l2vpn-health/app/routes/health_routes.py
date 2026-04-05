@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from app.health import collect_all, collect_managed_routes, collect_network_peers, collect_route_daemon_logs, collect_system_info
+from app.health import collect_all, collect_managed_routes, collect_network_peers, collect_route_daemon_logs, collect_system_info, collect_vni_management
 
 router = APIRouter()
 
@@ -88,6 +88,22 @@ async def system_info_fragment(request: Request):
         request,
         "fragments/system_info.html",
         {"info": info},
+    )
+
+
+@router.get("/api/vni")
+async def get_vni_management(request: Request):
+    return collect_vni_management()
+
+
+@router.get("/vni/info", response_class=HTMLResponse)
+async def vni_info_fragment(request: Request):
+    info = collect_vni_management()
+    templates = request.app.state.templates
+    return templates.TemplateResponse(
+        request,
+        "fragments/vni_management.html",
+        {"vni": info},
     )
 
 

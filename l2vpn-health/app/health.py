@@ -246,6 +246,67 @@ def collect_managed_routes() -> list[dict]:
     return routes
 
 
+def collect_vni_management() -> dict:
+    """Collect VNI secondary IP and TEE+DROP management state."""
+    # Discovered VMware VMs from state file
+    state_result = _run(["cat", "/var/lib/l2ext/vmware-ips.state"])
+    vmware_ips = [ip for ip in state_result.stdout.strip().split("\n") if ip]
+
+    # Route daemon config for context
+    conf_result = _run(["cat", "/etc/l2vpn-route-daemon.conf"])
+    config = {}
+    for line in conf_result.stdout.strip().split("\n"):
+        if "=" in line and not line.startswith("#"):
+            k, _, v = line.partition("=")
+            config[k.strip()] = v.strip().strip('"')
+
+    # TEE+DROP rules with counters
+    ipt_result = _run(["iptables", "-t", "mangle", "-L", "PREROUTING", "-n", "-v"])
+    tee_rules = []
+    for line in ipt_result.stdout.strip().split("\n"):
+        if "TEE" in line:
+            parts = line.split()
+            # format: pkts bytes TEE ... destination ... TEE gw:X.X.X.X
+            pkts = parts[0]
+            bytes_val = parts[1]
+            dest = ""
+            gw = ""
+            for i, p in enumerate(parts):
+                if p == "destination" or (re.match(r"\d+\.\d+\.\d+\.\d+", p) and "gw:" not in p and parts[i-1] not in ("TEE", "gw:") and i > 5):
+                    pass
+                if p.startswith("gw:"):
+                    gw = p[3:]
+            # Destination is in the 9th field (0-indexed) for iptables -v
+            # Easier: just find the IP before "TEE gw:"
+            for i, p in enumerate(parts):
+                if p == "TEE" and i + 1 < len(parts) and parts[i+1].startswith("gw:"):
+                    gw = parts[i+1][3:]
+                    # dest is the field before TEE
+                    dest = parts[i-1] if i > 0 else ""
+            tee_rules.append({
+                "dest_ip": dest,
+                "gateway": gw,
+                "packets": pkts,
+                "bytes": bytes_val,
+            })
+
+    # Secondary VNI interface IPs
+    vni_iface = config.get("SUBNET_A_IFACE", "ens9")
+    addr_result = _run(["ip", "-4", "addr", "show", vni_iface])
+    vni_ips = re.findall(r"inet (\S+)", addr_result.stdout)
+
+    return {
+        "vmware_ips": vmware_ips,
+        "vni_interface": vni_iface,
+        "vni_ips": vni_ips,
+        "vni_id": config.get("SECONDARY_VNI_ID", ""),
+        "max_secondary_ips": config.get("MAX_VNI_SECONDARY_IPS", "7"),
+        "stale_cycles": config.get("STALE_CYCLES_BEFORE_CLEANUP", "5"),
+        "static_reserved": config.get("STATIC_RESERVED_IPS", "").split(),
+        "tee_rules": tee_rules,
+    }
+
+
 def collect_system_info() -> dict:
     """Collect full system network info."""
     return {

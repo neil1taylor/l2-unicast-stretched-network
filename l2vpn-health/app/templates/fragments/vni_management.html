@@ -1,0 +1,65 @@
+<div class="system-section">
+    <h3>Discovered VMware VMs</h3>
+    {% if vni.vmware_ips %}
+    <table>
+        <tr><th>VMware IP</th><th>Status</th></tr>
+        {% for ip in vni.vmware_ips %}
+        <tr>
+            <td><code>{{ ip }}</code></td>
+            <td><span class="dot dot-healthy"></span> managed</td>
+        </tr>
+        {% endfor %}
+    </table>
+    <p class="muted">Auto-discovered from bridge neighbor table. Stale threshold: {{ vni.stale_cycles }} cycles.</p>
+    {% else %}
+    <p class="muted">No VMware VMs discovered yet.</p>
+    {% endif %}
+</div>
+
+<div class="system-section">
+    <h3>Secondary VNI</h3>
+    <table>
+        <tr><th>Property</th><th>Value</th></tr>
+        <tr><td>Interface</td><td><code>{{ vni.vni_interface }}</code></td></tr>
+        <tr><td>VNI ID</td><td><code>{{ vni.vni_id }}</code></td></tr>
+        <tr>
+            <td>IPs on interface</td>
+            <td>
+                {% for ip in vni.vni_ips %}
+                    <code>{{ ip }}</code>{% if not loop.last %}, {% endif %}
+                {% endfor %}
+            </td>
+        </tr>
+        <tr><td>Max secondary IPs</td><td>{{ vni.max_secondary_ips }}</td></tr>
+        {% if vni.static_reserved %}
+        <tr>
+            <td>Static reserved</td>
+            <td>
+                {% for ip in vni.static_reserved %}
+                    <code>{{ ip }}</code>{% if not loop.last %}, {% endif %}
+                {% endfor %}
+            </td>
+        </tr>
+        {% endif %}
+    </table>
+</div>
+
+<div class="system-section">
+    <h3>TEE+DROP Rules</h3>
+    {% if vni.tee_rules %}
+    <table>
+        <tr><th>Destination</th><th>Gateway</th><th>Packets</th><th>Bytes</th></tr>
+        {% for rule in vni.tee_rules %}
+        <tr>
+            <td><code>{{ rule.dest_ip }}</code></td>
+            <td><code>{{ rule.gateway }}</code></td>
+            <td>{{ rule.packets }}</td>
+            <td>{{ rule.bytes }}</td>
+        </tr>
+        {% endfor %}
+    </table>
+    <p class="muted">TEE copies inbound packets to the VMware bridge IP; DROP prevents local delivery.</p>
+    {% else %}
+    <p class="muted">No TEE+DROP rules configured.</p>
+    {% endif %}
+</div>
