@@ -1,9 +1,11 @@
 import base64
+from unittest.mock import patch, MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.models import HealthResponse, RoutingHealth
 
 
 @pytest.fixture
@@ -52,9 +54,14 @@ class TestAuth:
         assert resp.status_code == 401
 
     def test_valid_auth_passes(self, client):
-        resp = client.get("/api/health", headers=_auth_header())
-        # May fail to collect real health data in test, but auth passes
-        assert resp.status_code in (200, 500)
+        mock_health = HealthResponse(
+            role="vpc",
+            components={"routing": RoutingHealth(host_routes=[])},
+            services={},
+        )
+        with patch("app.routes.health_routes.collect_all", return_value=mock_health):
+            resp = client.get("/api/health", headers=_auth_header())
+        assert resp.status_code == 200
 
 
 class TestAppFactory:
