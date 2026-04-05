@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Config{% endblock %}
+{% block content %}
+<h1>Configuration</h1>
+<form id="config-form">
+    {% for section_name, section in config.items() %}
+    {% if section %}
+    <fieldset>
+        <legend>{{ section_name }}</legend>
+        {% for field, value in section.items() %}
+        <label>
+            {{ field }}
+            <input type="text" name="{{ section_name }}.{{ field }}"
+                   value="{{ value }}" data-original="{{ value }}">
+        </label>
+        {% endfor %}
+    </fieldset>
+    {% endif %}
+    {% endfor %}
+</form>
+
+<div class="actions">
+    <button hx-post="/config/stage"
+            hx-include="#config-form"
+            hx-target="#diff-panel"
+            hx-swap="innerHTML">Review Changes</button>
+    <button hx-post="/api/config/discard"
+            hx-target="#diff-panel"
+            hx-swap="innerHTML">Discard</button>
+</div>
+
+<div id="diff-panel"></div>
+<div id="apply-panel"></div>
+{% endblock %}

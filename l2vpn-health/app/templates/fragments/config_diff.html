@@ -1,0 +1,18 @@
+{% if diffs %}
+<h2>Pending Changes</h2>
+<table>
+    <tr><th>Field</th><th>Current</th><th>New</th></tr>
+    {% for d in diffs %}
+    <tr>
+        <td>{{ d.field }}</td>
+        <td class="old-value">{{ d.old_value }}</td>
+        <td class="new-value">{{ d.new_value }}</td>
+    </tr>
+    {% endfor %}
+</table>
+<button hx-post="/config/apply"
+        hx-target="#apply-panel"
+        hx-swap="innerHTML">Apply</button>
+{% else %}
+<p>No changes staged.</p>
+{% endif %}

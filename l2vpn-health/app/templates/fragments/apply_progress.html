@@ -1,0 +1,26 @@
+{% if state == "applying" %}
+<div class="apply-progress">
+    <h2>Applying config...</h2>
+    <p>Rollback in <span id="countdown">{{ timeout }}</span>s if not confirmed.</p>
+    <div hx-get="/api/health" hx-trigger="every 2s" hx-target="#apply-health" hx-swap="innerHTML"></div>
+    <div id="apply-health"></div>
+    <button hx-post="/config/confirm" hx-target="#apply-panel" hx-swap="innerHTML">
+        Confirm Changes
+    </button>
+    <button hx-post="/config/rollback-now" hx-target="#apply-panel" hx-swap="innerHTML">
+        Roll Back Now
+    </button>
+</div>
+{% elif state == "confirmed" %}
+<div class="apply-success">
+    <p>Config confirmed and saved.</p>
+</div>
+{% elif state == "rolled_back" %}
+<div class="apply-rollback">
+    <p>Config rolled back to previous state.</p>
+</div>
+{% elif state == "error" %}
+<div class="apply-error">
+    <p>Error: {{ error }}</p>
+</div>
+{% endif %}
