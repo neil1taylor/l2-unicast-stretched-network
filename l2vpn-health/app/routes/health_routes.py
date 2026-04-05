@@ -103,3 +103,24 @@ async def dashboard_page(request: Request):
         "dashboard.html",
         {"devices": devices, "active": "dashboard"},
     )
+
+
+@router.get("/network", response_class=HTMLResponse)
+async def network_page(request: Request):
+    templates = request.app.state.templates
+    return templates.TemplateResponse(
+        request,
+        "network.html",
+        {"active": "network"},
+    )
+
+
+@router.get("/logs", response_class=HTMLResponse)
+async def logs_page(request: Request):
+    service_names = request.app.state.service_names
+    templates = request.app.state.templates
+    return templates.TemplateResponse(
+        request,
+        "logs.html",
+        {"active": "logs", "service_names": service_names},
+    )

@@ -54,6 +54,9 @@ async def get_logs(name: str, request: Request, lines: int = 50):
         ["sudo", "journalctl", "-u", name, "-n", str(lines), "--no-pager"],
         capture_output=True, text=True, timeout=30,
     )
+    # Return HTML fragment if requested by htmx, JSON otherwise
+    if request.headers.get("HX-Request"):
+        return HTMLResponse(f"<pre>{result.stdout}</pre>")
     return {"service": name, "logs": result.stdout}
 
 

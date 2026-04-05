@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Logs{% endblock %}
+{% block content %}
+<h1>Logs</h1>
+
+<h2>Route Daemon
+    <button hx-get="/route-daemon/logs?lines=50"
+            hx-target="#route-daemon-logs"
+            hx-swap="innerHTML"
+            style="font-size: 0.8rem; margin-left: 0.5rem;">Refresh</button>
+</h2>
+<div id="route-daemon-logs"
+     hx-get="/route-daemon/logs?lines=50"
+     hx-trigger="load, every 30s"
+     hx-swap="innerHTML">
+    <p>Loading...</p>
+</div>
+
+{% for svc_name in service_names %}
+<h2>{{ svc_name }}
+    <button hx-get="/api/services/{{ svc_name }}/logs?lines=50"
+            hx-target="#logs-{{ svc_name | replace('-', '_') }}"
+            hx-swap="innerHTML"
+            style="font-size: 0.8rem; margin-left: 0.5rem;">Refresh</button>
+</h2>
+<div id="logs-{{ svc_name | replace('-', '_') }}"
+     hx-get="/api/services/{{ svc_name }}/logs?lines=50"
+     hx-trigger="load"
+     hx-swap="innerHTML">
+    <p>Loading...</p>
+</div>
+{% endfor %}
+
+<h2>Health UI
+    <button hx-get="/api/services/l2vpn-health/logs?lines=50"
+            hx-target="#logs-l2vpn_health"
+            hx-swap="innerHTML"
+            style="font-size: 0.8rem; margin-left: 0.5rem;">Refresh</button>
+</h2>
+<div id="logs-l2vpn_health"
+     hx-get="/api/services/l2vpn-health/logs?lines=50"
+     hx-trigger="load"
+     hx-swap="innerHTML">
+    <p>Loading...</p>
+</div>
+{% endblock %}

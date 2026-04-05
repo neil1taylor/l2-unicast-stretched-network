@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Network{% endblock %}
+{% block content %}
+<h1>Network</h1>
+
+<h2>Peers</h2>
+<p class="muted">IPs and MACs visible on the bridge — local (this side) and remote (via tunnel).</p>
+<div id="network-peers"
+     hx-get="/network/peers"
+     hx-trigger="load, every 10s"
+     hx-swap="innerHTML">
+    <p>Loading...</p>
+</div>
+
+<h2>Managed /32 Routes</h2>
+<p class="muted">Host routes on Subnet A NIC, maintained by the route daemon for return traffic to VPC VSIs.</p>
+<div id="managed-routes"
+     hx-get="/route-daemon/routes"
+     hx-trigger="load, every 15s"
+     hx-swap="innerHTML">
+    <p>Loading...</p>
+</div>
+
+<h2>Interfaces</h2>
+<div id="system-info"
+     hx-get="/system/info"
+     hx-trigger="load, every 30s"
+     hx-swap="innerHTML">
+    <p>Loading...</p>
+</div>
+{% endblock %}
