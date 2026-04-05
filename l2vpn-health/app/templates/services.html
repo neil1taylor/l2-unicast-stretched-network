@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Services{% endblock %}
+{% block content %}
+<h1>Services</h1>
+<table>
+    <tr><th>Service</th><th>State</th><th>Actions</th></tr>
+    {% for name, state in services.items() %}
+    <tr>
+        <td>{{ name }}</td>
+        <td><span class="dot dot-{% if state == 'active' %}healthy{% elif state == 'failed' %}down{% else %}degraded{% endif %}"></span> {{ state }}</td>
+        <td>
+            <button hx-post="/api/services/{{ name }}/restart"
+                    hx-swap="none">Restart</button>
+            <button hx-post="/api/services/{{ name }}/stop"
+                    hx-swap="none">Stop</button>
+            <button hx-post="/api/services/{{ name }}/start"
+                    hx-swap="none">Start</button>
+            <button hx-get="/api/services/{{ name }}/logs?lines=50"
+                    hx-target="#logs-{{ name | replace('-', '_') }}"
+                    hx-swap="innerHTML">View Logs</button>
+        </td>
+    </tr>
+    <tr>
+        <td colspan="3">
+            <pre id="logs-{{ name | replace('-', '_') }}"></pre>
+        </td>
+    </tr>
+    {% endfor %}
+</table>
+
+<h2>WireGuard</h2>
+<button hx-post="/api/wireguard/rekey"
+        hx-target="#rekey-result"
+        hx-swap="innerHTML"
+        hx-confirm="Generate new WireGuard keys? The other side must also update its peer config.">
+    Regenerate Keys
+</button>
+<div id="rekey-result"></div>
+{% endblock %}
