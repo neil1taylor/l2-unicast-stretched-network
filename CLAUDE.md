@@ -81,6 +81,9 @@ bash scripts/build/09-test-vsi-provision.sh
 bash scripts/build/10-configure-l2vpn-vsi.sh
 bash scripts/build/11-configure-vmware-tunnel.sh
 
+# 3b. Deploy health/config web UI
+bash scripts/build/12-deploy-health-server.sh
+
 # 4. Test
 bash scripts/test/run-all.sh
 bash scripts/test/run-all.sh --with-migration
@@ -102,6 +105,12 @@ bash scripts/build/99-teardown.sh
 - `scripts/experiments/` — One-off experiments and utilities
 - `state/resources.env` — Runtime state: captured resource IDs for idempotency and teardown
 - `.env` — Credentials (**never commit**)
+- `l2vpn-health/` — FastAPI + htmx health dashboard and config management web UI
+  - `app/` — FastAPI application (models, health collectors, config manager, routes)
+  - `static/` — Vendored htmx and CSS
+  - `tests/` — pytest test suite (run with `cd l2vpn-health && python -m pytest`)
+  - `install.sh` — Device-local installer (venv, systemd, TLS, auth)
+  - `rollback-watchdog.sh` — Standalone config rollback script (runs via systemd-run)
 
 ## Key Patterns
 
