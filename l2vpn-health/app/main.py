@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -76,6 +76,10 @@ def create_app(
     app.state.vmware_api_auth = _load_vmware_credentials(config_dir) if role == "vpc" else None
     app.state.templates = templates
     app.state.verify_auth = verify_auth
+
+    @app.get("/")
+    async def root():
+        return RedirectResponse(url="/dashboard")
 
     from app.routes.health_routes import router as health_router
     from app.routes.config_routes import router as config_router
