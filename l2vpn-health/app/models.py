@@ -51,7 +51,7 @@ class BridgeHealth(BaseModel):
     @computed_field
     @property
     def status(self) -> str:
-        if self.operstate != "up":
+        if self.operstate.lower() != "up":
             return "down"
         if self.fdb_dynamic_count < 2:
             return "degraded"

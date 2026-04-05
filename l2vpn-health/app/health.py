@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+import re
+import subprocess
+import time
+from typing import Optional
+
+from app.models import (
+    BridgeHealth,
+    HealthResponse,
+    HostRoute,
+    RoutingHealth,
+    VxlanHealth,
+    WireGuardHealth,
+)
+
+
+def _run(args: list[str], timeout: int = 10) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        args, capture_output=True, text=True, timeout=timeout,
+    )
+
+
+def collect_wireguard() -> Optional[WireGuardHealth]:
+    result = _run(["wg", "show", "wg0", "dump"])
+    if result.returncode != 0:
+        return None
+
+    lines = result.stdout.strip().split("\n")
+    if len(lines) < 2:
+        return None
+
+    peer_line = lines[1].split("\t")
+    endpoint = peer_line[2]
+    latest_handshake = int(peer_line[4])
+    rx_bytes = int(peer_line[5])
+    tx_bytes = int(peer_line[6])
+    handshake_age = int(time.time()) - latest_handshake
+
+    return WireGuardHealth(
+        interface="wg0",
+        peer_endpoint=endpoint,
+        last_handshake_secs=handshake_age,
+        tx_bytes=tx_bytes,
+        rx_bytes=rx_bytes,
+    )
+
+
+def collect_vxlan() -> Optional[VxlanHealth]:
+    result = _run(["ip", "-d", "link", "show", "vxlan0"])
+    if result.returncode != 0:
+        return None
+
+    vni_match = re.search(r"vxlan id (\d+) remote (\S+)", result.stdout)
+    if not vni_match:
+        return None
+    vni = int(vni_match.group(1))
+    remote_ip = vni_match.group(2)
+
+    bridge_result = _run(["bridge", "-d", "link", "show", "dev", "vxlan0"])
+    neigh_suppress = "neigh_suppress on" in bridge_result.stdout
+
+    return VxlanHealth(
+        interface="vxlan0",
+        vni=vni,
+        remote_ip=remote_ip,
+        neigh_suppress=neigh_suppress,
+    )
+
+
+def collect_bridge() -> Optional[BridgeHealth]:
+    result = _run(["ip", "link", "show", "br0"])
+    if result.returncode != 0:
+        return None
+
+    state_match = re.search(r"state (\S+)", result.stdout)
+    operstate = state_match.group(1) if state_match else "unknown"
+
+    mac_match = re.search(r"link/ether (\S+)", result.stdout)
+    mac = mac_match.group(1) if mac_match else "unknown"
+
+    ports_result = _run(["bridge", "link", "show", "master", "br0"])
+    ports = re.findall(r"\d+: (\S+):", ports_result.stdout)
+
+    fdb_result = _run(["bridge", "fdb", "show", "br", "br0"])
+    dynamic_count = 0
+    for line in fdb_result.stdout.strip().split("\n"):
+        if not line:
+            continue
+        if "permanent" in line:
+            continue
+        if line.startswith("00:00:00:00:00:00"):
+            continue
+        dynamic_count += 1
+
+    return BridgeHealth(
+        interface="br0",
+        mac=mac,
+        operstate=operstate,
+        ports=ports,
+        fdb_dynamic_count=dynamic_count,
+    )
+
+
+def collect_routing() -> RoutingHealth:
+    result = _run(["ip", "route", "show"])
+    host_routes = []
+    for line in result.stdout.strip().split("\n"):
+        if not line:
+            continue
+        match = re.match(r"^(\d+\.\d+\.\d+\.\d+(?:/32)?)\s+via\s+(\S+)", line)
+        if match:
+            dest = match.group(1)
+            via = match.group(2)
+            host_routes.append(HostRoute(dest=dest, via=via))
+    return RoutingHealth(host_routes=host_routes)
+
+
+def collect_services(service_names: list[str]) -> dict[str, str]:
+    result = {}
+    for name in service_names:
+        proc = _run(["systemctl", "is-active", name])
+        result[name] = proc.stdout.strip() or "unknown"
+    return result
+
+
+def collect_all(role: str, service_names: list[str]) -> HealthResponse:
+    components: dict = {}
+
+    wg = collect_wireguard()
+    if wg:
+        components["wireguard"] = wg
+
+    vx = collect_vxlan()
+    if vx:
+        components["vxlan"] = vx
+
+    br = collect_bridge()
+    if br:
+        components["bridge"] = br
+
+    components["routing"] = collect_routing()
+    services = collect_services(service_names)
+
+    return HealthResponse(
+        role=role,
+        components=components,
+        services=services,
+    )
