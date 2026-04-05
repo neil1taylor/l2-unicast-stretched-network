@@ -68,11 +68,15 @@ def create_app(
             )
         return credentials.username
 
-    # Determine peer device URL
-    if role == "vpc" and vmware_api_url:
-        peer_url = vmware_api_url
+    # Determine peer device URL (browser-accessible, not tunnel IPs)
+    # VPC peer: use WireGuard endpoint IP (classic VLAN, reachable via VPN/TGW)
+    # VMware peer: use WireGuard endpoint IP (VPC private IP, reachable via VPN)
+    if role == "vpc":
+        conf = ConfigManager(config_dir=config_dir).read_config()
+        peer_endpoint = conf.wireguard.peer_endpoint  # e.g. "10.134.159.122:51820"
+        peer_ip = peer_endpoint.split(":")[0] if peer_endpoint else ""
+        peer_url = f"https://{peer_ip}" if peer_ip else ""
     elif role == "vmware":
-        # Read WireGuard peer endpoint to find VPC IP
         conf = ConfigManager(config_dir=config_dir).read_config()
         peer_endpoint = conf.wireguard.peer_endpoint  # e.g. "192.168.20.4:51820"
         peer_ip = peer_endpoint.split(":")[0] if peer_endpoint else ""
