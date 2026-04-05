@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Logs{% endblock %}
 {% block content %}
-<h1>Logs</h1>
+<h1>Logs <span class="muted">({{ role }})</span></h1>
 
+{% if role == "vpc" %}
 <h2>Route Daemon
     <button hx-get="/route-daemon/logs?lines=50"
             hx-target="#route-daemon-logs"
@@ -15,6 +16,7 @@
      hx-swap="innerHTML">
     <p>Loading...</p>
 </div>
+{% endif %}
 
 {% for svc_name in service_names %}
 <h2>{{ svc_name }}

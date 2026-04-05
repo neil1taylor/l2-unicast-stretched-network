@@ -92,5 +92,5 @@ async def services_page(request: Request):
     return templates.TemplateResponse(
         request,
         "services.html",
-        {"services": services, "active": "services"},
+        {"services": services, "active": "services", "role": request.app.state.role},
     )

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Network{% endblock %}
 {% block content %}
-<h1>Network</h1>
+<h1>Network <span class="muted">({{ role }})</span></h1>
 
 <h2>Peers</h2>
 <p class="muted">IPs and MACs visible on the bridge — local (this side) and remote (via tunnel).</p>
@@ -12,6 +12,7 @@
     <p>Loading...</p>
 </div>
 
+{% if role == "vpc" %}
 <h2>VNI Management</h2>
 <p class="muted">VMware VM auto-discovery, secondary VNI IPs, and TEE+DROP forwarding rules.</p>
 <div id="vni-info"
@@ -29,6 +30,7 @@
      hx-swap="innerHTML">
     <p>Loading...</p>
 </div>
+{% endif %}
 
 <h2>Interfaces</h2>
 <div id="system-info"

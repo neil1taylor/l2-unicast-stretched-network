@@ -86,7 +86,7 @@ async def config_page(request: Request):
     return templates.TemplateResponse(
         request,
         "config.html",
-        {"config": config_dict, "active": "config"},
+        {"config": config_dict, "active": "config", "role": request.app.state.role},
     )
 
 
