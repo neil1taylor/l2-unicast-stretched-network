@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage 6: Full VM migration simulation (VXLAN bridge — no BGP manipulation)
+# Stage 9: Full VM migration simulation (VXLAN bridge — no BGP manipulation)
 # Tests: baseline ping → iperf3 bandwidth → power off VM-A → provision VSI with same IP → GARP → verify → iperf3 comparison
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,7 +16,7 @@ fi
 
 ic_login
 
-log_info "Stage 6: VM Migration Simulation"
+log_info "Stage 9: VM Migration Simulation"
 
 require_subnet_a_ssh "$TEST_VSI_1_IP" "test-vsi-1"
 
@@ -262,8 +262,8 @@ fi
 # Results
 # ───────────────────────────────────────────────────────────
 if [[ "$FAILURES" -eq 0 ]]; then
-  log_pass "Stage 6 PASSED: VM migration simulation successful"
+  log_pass "Stage 9 PASSED: VM migration simulation successful"
 else
-  log_fail "Stage 6 FAILED: $FAILURES check(s) failed"
+  log_fail "Stage 9 FAILED: $FAILURES check(s) failed"
   exit 1
 fi

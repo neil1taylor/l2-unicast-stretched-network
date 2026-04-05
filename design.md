@@ -219,32 +219,66 @@ This fabric behavior is what makes the L2 VPN VSI essential — it sits on **Sub
 
 #### Traffic Paths
 
-- **VPC → VMware:** The L2 VPN VSI (192.168.10.254 on br0) bridges traffic to VMware via vxlan0. Subnet A VSIs reach VMware VMs by routing through the L2 VPN VSI.
-- **VMware → VPC Subnet A:** Traffic from VMware arrives at the L2 VPN VSI via vxlan0/br0. `/32` routes for each Subnet A VSI point to the VPC gateway (192.168.20.1), so the L2 VPN VSI IP-forwards return traffic to Subnet A via VPC cross-subnet routing. IP spoofing on the L2 VPN VSI's VNI allows this.
-- **SSH to Subnet A VSIs:** Reachable by jumping through the L2 VPN VSI (`ssh -J ubuntu@192.168.20.4 ubuntu@192.168.10.4`), since the L2 VPN VSI has /32 routes to Subnet A IPs.
+- **VPC → VMware VMs:** Subnet A VSIs reach VMware VMs via TEE+DROP on ens9. VPC delivers to ens9 (reserved IP match), iptables copies to VMware bridge via br0/vxlan0.
+- **VMware VMs → VPC:** Traffic from VMware arrives via vxlan0/br0. Proxy ARP on br0 responds (routes to VSI IPs via ens9). `/32 dev ens9` routes forward replies to VPC fabric.
+- **VPC → Internet:** VPC custom route delivers to ens3/br0. Default route `via .253` sends through tunnel to VMware T1/T0.
+- **Internet → VPC:** Replies arrive via tunnel on br0. Policy routing (fwmark 200) sends them via Subnet B gateway (symmetric with request path) to avoid VPC TCP conntrack issues.
+- **SSH to Subnet A VSIs:** Reachable by jumping through the L2 VPN VSI (`ssh -J ubuntu@192.168.20.4 ubuntu@192.168.10.5`), since the L2 VPN VSI has /32 routes to Subnet A IPs.
 
 ### /32 Return Route Architecture
 
 The L2 VPN VSI's routing table uses longest-prefix match to handle both directions:
 
 ```
-192.168.10.0/24 dev br0 proto kernel scope link src 192.168.10.254   # VMware (ARP via vxlan0)
-192.168.10.4 via 192.168.20.1 dev br0                                   # test-vsi-1 → VPC gateway
-192.168.10.5 via 192.168.20.1 dev br0                                   # test-vsi-2 → VPC gateway
-192.168.10.8 via 192.168.20.1 dev br0                                   # l2test-vsi-1 → VPC gateway
+default via 192.168.10.253 dev br0                                       # internet → VMware T1/T0
+10.0.0.0/8 via 192.168.20.1 dev br0                                     # management (TGW, classic)
+161.26.0.0/16 via 192.168.20.1 dev br0                                  # IBM Cloud services/DNS
+166.8.0.0/14 via 192.168.20.1 dev br0                                   # IBM Cloud services
+169.254.169.254 via 192.168.20.1 dev br0                                # metadata service
+192.168.10.0/24 dev br0 proto kernel scope link src 192.168.10.254      # VMware (ARP via vxlan0)
+192.168.10.5 dev ens9                                                    # test-vsi-1 → VPC via ens9
+192.168.10.6 dev ens9                                                    # test-vsi-2 → VPC via ens9
 ```
 
 - `.50` (VMware) → matches /24 only → br0 → ARP via vxlan0 → VMware tunnel
-- `.4` (VPC Subnet A) → matches /32 → VPC gateway → cross-subnet → Subnet A
+- `.5` (VPC Subnet A) → matches /32 → ens9 → VPC fabric → Subnet A
+- `1.1.1.1` (internet) → matches default → .253 (VMware bridge) → br0 → vxlan0 → VMware → T1 → T0
+
+The `/32 dev ens9` routes serve **two purposes**:
+1. **Return routing:** VMware VM replies (src in 192.168.10.0/24) are forwarded to VPC via ens9
+2. **Proxy ARP:** Linux proxy ARP on br0 only responds when the route points to a **different** interface. Since the /32 routes point to ens9 (not br0), the kernel responds to VMware-side ARPs for VPC VSI IPs.
+
+#### Policy Routing for Internet Replies
+
+Internet replies (e.g., from 1.1.1.1) arrive on br0 via the tunnel and need to reach the test VSI on Subnet A. These **cannot** use the ens9 /32 routes because VPC's infrastructure-level TCP connection tracking requires symmetric paths — the request arrived via ens3/Subnet B, so the reply must return via ens3/Subnet B. ICMP works either way, but TCP is dropped by VPC if the return path differs from the request path.
+
+The solution uses iptables marks and a policy routing table:
+
+```bash
+# Mark internet replies: non-local source, local destination
+iptables -t mangle -A PREROUTING -i br0 ! -s 192.168.10.0/24 -d 192.168.10.0/24 -j MARK --set-mark 200
+
+# Route marked packets via Subnet B gateway (symmetric with request path)
+ip rule add fwmark 200 table 200 priority 100
+ip route add default via 192.168.20.1 dev br0 table 200
+```
+
+Traffic classification:
+- **Internet reply** (src=1.1.1.1, dst=.5): marked → table 200 → Subnet B gateway → VPC inter-subnet → test VSI
+- **VMware VM reply** (src=.50, dst=.5): NOT marked → main table → /32 dev ens9 → VPC fabric → test VSI
+
+IP spoofing must be enabled on **both** the primary VNI (ens3, Subnet B) and secondary VNI (ens9, Subnet A) to allow forwarding packets with non-local source IPs.
+
+#### Route Daemon
 
 These /32 routes are **automated** by a daemon (`l2vpn-route-daemon`) running on the L2 VPN VSI:
 
-1. **Authentication:** Uses an IBM Cloud Trusted Profile bound to the VSI. The daemon obtains an instance identity token from the VPC metadata service (`169.254.169.254`), exchanges it for an IAM token, and caches the IAM token until near-expiry (~60 min).
+1. **Authentication:** Uses an IBM Cloud Trusted Profile with a direct CR link to the VSI. The daemon obtains an instance identity token from the VPC metadata service (`169.254.169.254`), then exchanges it for an IAM token via the metadata service's `/instance_identity/v1/iam_token` endpoint (bypasses account-level client ID enforcement on the external `iam.cloud.ibm.com` endpoint). Tokens are cached until near-expiry (~60 min).
 2. **Polling:** Every 60 seconds, queries `GET /v1/instances` and filters for VSIs on Subnet A by subnet ID.
-3. **Reconciliation:** Compares desired IPs (from API) with current `/32 via <gateway>` routes in the `192.168.10.0/24` range. Adds missing routes, removes stale ones.
+3. **Reconciliation:** Compares desired IPs (from API) with current `/32 dev <subnet_a_iface>` routes in the `192.168.10.0/24` range. Adds missing routes, removes stale ones.
 4. **Safety:** On API or token failure, the daemon logs a warning and keeps existing routes — it never flushes routes on error.
 
-The daemon is deployed by script 06 and managed via systemd (`l2vpn-route-daemon.service`). The trusted profile and metadata service are provisioned by script 02a. When a VM migrates from VMware to VPC and a new VSI appears on Subnet A, the daemon picks up the new IP within one poll cycle.
+The daemon is deployed by script 10 and managed via systemd (`l2vpn-route-daemon.service`). The trusted profile and metadata service are provisioned by script 07. When a VM migrates from VMware to VPC and a new VSI appears on Subnet A, the daemon picks up the new IP within one poll cycle.
 
 ### Secondary IP Approach (Tested — Does Not Work for Forwarding)
 
@@ -340,50 +374,50 @@ There is no Public Gateway or Floating IP on the VPC side. All internet traffic 
 
 Six traffic flows exist in this architecture. All cross-site flows traverse the L2 VPN VSI and the VXLAN-over-WireGuard tunnel.
 
-#### 1. VM → VSI (e.g., VM-A .50 → test-vsi-1 .4)
+#### 1. VM → VSI (e.g., VM-A .50 → test-vsi-1 .5)
 
 VMware-initiated traffic to a VPC Subnet A VSI.
 
 **Outbound:**
-1. VM-A sends to .4 — NSX sees .4 in the local segment
-2. MAC for .4 is unknown locally — MAC discovery profile floods to all ports including ens224
-3. L2 VPN Host bridge: dst MAC learned on vxlan0 → VXLAN encap → WireGuard → TGW → VPC
-4. L2 VPN VSI receives on vxlan0 → br0 → kernel (dst IP .4 ≠ own IP)
-5. Kernel IP forwards: /32 route for .4 → VPC gateway (192.168.20.1) → cross-subnet → **delivered to test-vsi-1**
+1. VM-A sends to .5 — NSX sees .5 in the local segment
+2. MAC for .5 is unknown — MAC discovery profile floods ARP to all ports including ens224
+3. L2 VPN Host bridge: ARP flooded to vxlan0 → WireGuard → VPC br0
+4. Proxy ARP on VPC br0 responds (route to .5 via ens9 — different interface from br0)
+5. VM-A sends data → ens224 → br0 → vxlan0 → WireGuard → VPC br0
+6. L2 VPN VSI kernel: /32 route `192.168.10.5 dev ens9` → VPC fabric → **delivered to test-vsi-1**
 
-**Return (.4 → .50):**
-6. test-vsi-1 replies to .50 — egress CR `0.0.0.0/0` → L2 VPN VSI
-7. L2 VPN VSI: `192.168.10.0/24 dev br0` → ARP for .50 → vxlan0 → WireGuard → VMware
-8. VMware bridge delivers to VM-A
+**Return (.5 → .50):**
+7. test-vsi-1 replies to .50 — VPC fabric delivers to ens9 (reserved IP match on VNI)
+8. iptables TEE copies packet to VMware bridge (.253) via br0, DROP discards local copy
+9. br0 → vxlan0 → WireGuard → VMware bridge delivers to VM-A
 
-#### 2. VSI → VM (e.g., test-vsi-1 .4 → VM-A .50) — TEE+DROP
+#### 2. VSI → VM (e.g., test-vsi-1 .5 → VM-A .50) — TEE+DROP
 
-VPC fabric drops direct same-subnet traffic to .50 (no VSI owns it). The TEE+DROP workaround uses a secondary reserved IP on the L2 VPN VSI's Subnet A NIC.
+VPC fabric drops direct same-subnet traffic to .50 (no VSI owns it). The TEE+DROP workaround uses a reserved IP on the L2 VPN VSI's Subnet A VNI (ens9).
 
 **Outbound:**
-1. test-vsi-1 sends to .50 — VPC proxy-ARPs (L2 VPN VSI ens9 has .50 as secondary IP on VNI)
+1. test-vsi-1 sends to .50 — VPC proxy-ARPs (ens9 VNI has .50 as reserved IP)
 2. Fabric delivers packet to ens9 on the L2 VPN VSI
-3. iptables PREROUTING: TEE copies packet to VMware bridge IP via br0/vxlan0
+3. iptables PREROUTING: TEE copies packet to gateway .253 (VMware bridge MAC) via br0
 4. iptables DROP discards the local copy (kernel never accepts .50)
-5. VMware bridge delivers TEE copy to VM-A
+5. br0 → vxlan0 → WireGuard → VMware bridge delivers to VM-A
 
-**Return (.50 → .4):**
-6. Same as flow 1 return — VM-A replies → bridge → tunnel → L2 VPN VSI → /32 → VPC gateway → test-vsi-1
+**Return (.50 → .5):**
+6. Same as flow 1 outbound — VM-A replies → proxy ARP → tunnel → /32 dev ens9 → test-vsi-1
 
-#### 3. External → VSI (e.g., internet → test-vsi-1 .4)
+#### 3. External → VSI (e.g., internet → test-vsi-1 .5)
 
 Inbound internet traffic reaches VPC Subnet A VSIs through VMware — there is no Public Gateway or Floating IP on VPC.
 
 **Inbound:**
-1. Internet → NSX T0 → T1 (192.168.10.1)
-2. T1 routes to .4 — MAC unknown locally → MAC discovery profile floods
-3. L2 VPN Host bridge → vxlan0 → WireGuard → TGW → VPC
-4. L2 VPN VSI: /32 route for .4 → VPC gateway → cross-subnet → **delivered to test-vsi-1**
+1. Internet → NSX T0 → T1 (192.168.10.1) → workload segment
+2. T1 routes to .5 — MAC unknown → MAC discovery floods ARP
+3. Proxy ARP on VPC br0 responds → VMware sends data → tunnel → VPC br0
+4. iptables mark: src not in 192.168.10.0/24 → fwmark 200 → policy table 200
+5. Table 200: default via 192.168.20.1 → Subnet B gateway → VPC inter-subnet → **delivered to test-vsi-1**
 
-**Return (.4 → internet):**
-5. test-vsi-1 replies — egress CR `0.0.0.0/0` → L2 VPN VSI
-6. L2 VPN VSI: br0 → ARP for .1 (NSX T1) → vxlan0 → VMware
-7. NSX T1 → T0 → internet
+**Return (.5 → internet):**
+6. Same as flow 5 outbound — test-vsi-1 → custom route → L2 VPN VSI → tunnel → T1 → T0 → internet
 
 #### 4. External → VM (e.g., internet → VM-A .50)
 
@@ -395,18 +429,23 @@ Standard VMware routing — no bridge involvement.
 **Return (.50 → internet):**
 2. VM-A → default GW .1 → NSX T1 → T0 → internet
 
-#### 5. VSI → External (e.g., test-vsi-1 .4 → internet)
+#### 5. VSI → External (e.g., test-vsi-1 .5 → internet)
 
-All internet egress from Subnet A VSIs flows through VMware's NSX gateway.
+All internet egress from Subnet A VSIs flows through VMware's NSX T1/T0. External IP = T0 SNAT address (158.177.127.5).
 
 **Outbound:**
-1. test-vsi-1 sends to internet — egress CR `0.0.0.0/0` fires (dst not in 192.168.10.0/24)
-2. Packet arrives at L2 VPN VSI
-3. L2 VPN VSI: default route via br0 → ARP for .1 (NSX T1) → vxlan0 → WireGuard → VMware
-4. NSX T1 → T0 → internet
+1. test-vsi-1 sends to internet — VPC custom route `0.0.0.0/0 → 192.168.20.4` delivers to ens3/br0
+2. L2 VPN VSI kernel: default route `via 192.168.10.253 dev br0` → VMware bridge
+3. br0 → vxlan0 → WireGuard → VMware bridge (.253)
+4. VMware bridge: default route `via 192.168.10.1 dev br0` → NSX T1 → T0 → SNAT → internet
 
-**Return (internet → .4):**
-5. Same as flow 3 inbound — internet → NSX T0 → T1 → bridge → tunnel → L2 VPN VSI → /32 → test-vsi-1
+**Return (internet → .5):**
+5. Internet → T0 (reverse SNAT) → T1 → workload segment → VMware bridge
+6. VMware bridge → vxlan0 → WireGuard → VPC br0
+7. iptables mark: src=internet IP (not in 192.168.10.0/24) → fwmark 200 → policy table 200
+8. Table 200: default via 192.168.20.1 → Subnet B gateway → VPC inter-subnet → **delivered to test-vsi-1**
+
+> **Why policy routing:** VPC infrastructure TCP conntrack requires symmetric paths. The request arrives via ens3/Subnet B (custom route). If the reply exits via ens9/Subnet A, VPC drops TCP (conntrack mismatch). ICMP works either way but TCP does not. The iptables mark (`! -s 192.168.10.0/24 -d 192.168.10.0/24`) routes internet replies via Subnet B (symmetric), while VMware VM replies (source in 192.168.10.0/24) use the ens9 /32 routes. IP spoofing on both ens3 (primary VNI) and ens9 (secondary VNI) is required to allow forwarding packets with non-local source IPs.
 
 #### 6. VM → External (e.g., VM-A .50 → internet)
 

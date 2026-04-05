@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Stage 3: Verify ARP suppression — bridge answers ARP locally from cache
+# Stage 4: Verify ARP suppression — bridge answers ARP locally from cache
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../lib/common.sh"
 source "${SCRIPT_DIR}/../../lib/ssh.sh"
 init
 
-log_info "Stage 3: ARP Suppression Verification"
+log_info "Stage 4: ARP Suppression Verification"
 
 require_subnet_a_ssh "$TEST_VSI_1_IP" "test-vsi-1"
 
@@ -52,8 +52,8 @@ else
 fi
 
 if [[ "$FAILURES" -eq 0 ]]; then
-  log_pass "Stage 3 PASSED: ARP suppression verified"
+  log_pass "Stage 4 PASSED: ARP suppression verified"
 else
-  log_fail "Stage 3 FAILED: $FAILURES check(s) failed"
+  log_fail "Stage 4 FAILED: $FAILURES check(s) failed"
   exit 1
 fi

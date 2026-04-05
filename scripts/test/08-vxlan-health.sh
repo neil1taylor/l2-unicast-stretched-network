@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Stage 5: VXLAN and bridge health check (replaces BGP verification)
+# Stage 8: VXLAN and bridge health check (replaces BGP verification)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../lib/common.sh"
 source "${SCRIPT_DIR}/../../lib/ssh.sh"
 init
 
-log_info "Stage 5: WireGuard + VXLAN/Bridge Health Check"
+log_info "Stage 8: WireGuard + VXLAN/Bridge Health Check"
 
 FAILURES=0
 
@@ -83,8 +83,8 @@ else
 fi
 
 if [[ "$FAILURES" -eq 0 ]]; then
-  log_pass "Stage 5 PASSED: WireGuard, VXLAN, and bridge healthy"
+  log_pass "Stage 8 PASSED: WireGuard, VXLAN, and bridge healthy"
 else
-  log_fail "Stage 5 FAILED: $FAILURES check(s) failed"
+  log_fail "Stage 8 FAILED: $FAILURES check(s) failed"
   exit 1
 fi

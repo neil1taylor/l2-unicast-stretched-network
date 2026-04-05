@@ -230,6 +230,19 @@ ip route add default via \$GATEWAY dev br0 2>/dev/null || true
 ip addr add \$BRIDGE_OVERLAY_IP dev br0 2>/dev/null || true
 sysctl -w net.ipv4.conf.br0.send_redirects=0
 
+# Enable proxy ARP on br0 so VMware hosts can resolve VPC VSI IPs.
+# The /32 routes via the Subnet A interface (ens9) allow proxy ARP to
+# respond on br0 with the bridge MAC, enabling the return path.
+sysctl -w net.ipv4.conf.br0.proxy_arp=1
+
+# Remove the kernel's auto-created /24 route on the Subnet A interface.
+# Without this, the ens9 route takes priority over br0 for 192.168.10.0/24
+# and TEE'd packets loop back through VPC instead of reaching VMware.
+SUBNET_A_IFACE=\$(ip -o link show | awk -F': ' '/^[0-9]+: e/{print \$2}' | grep -v \"\$IFACE\" | head -1)
+if [[ -n \"\$SUBNET_A_IFACE\" ]]; then
+  ip route del 192.168.10.0/24 dev \$SUBNET_A_IFACE 2>/dev/null || true
+fi
+
 echo \"L2 extension bridge setup complete at \$(date)\"
 BRIDGESCRIPT
   chmod +x /usr/local/bin/setup-vxlan-bridge.sh
@@ -267,7 +280,7 @@ fi
 run_on_vsi "$L2VPN_PRIVATE_IP" "
   cat > /etc/l2vpn-route-daemon.conf <<CONF
 SUBNET_A_ID=${SUBNET_A_ID}
-GATEWAY=${GATEWAY}
+SUBNET_A_IFACE=${SECONDARY_IFACE}
 REGION=${REGION}
 POLL_INTERVAL=60
 TRUSTED_PROFILE_ID=${TRUSTED_PROFILE_ID}

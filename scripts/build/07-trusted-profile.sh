@@ -50,20 +50,34 @@ fi
 
 save_state "TRUSTED_PROFILE_ID" "$TRUSTED_PROFILE_ID"
 
-# ── Step 3: Add compute resource rule linking to L2 VPN VSI ──
-existing_rules=$(ibmcloud iam trusted-profile-rules "$TRUSTED_PROFILE_ID" --output json 2>/dev/null | \
-  jq -r "[.[] | select(.type==\"Profile-CR\")] | length")
+# ── Step 3: Create direct CR link to L2 VPN VSI ──
+# Uses the IAM REST API to create a direct compute resource link.
+# The ibmcloud CLI's --conditions flag wraps values in extra quotes,
+# causing claim-based rules to silently fail to match the VSI's JWT claims.
+existing_links=$(curl -sf "https://iam.cloud.ibm.com/v1/profiles/${TRUSTED_PROFILE_ID}/links" \
+  -H "Authorization: $(ic_token)" | jq -r '.links | length')
 
-if [[ "$existing_rules" -gt 0 ]]; then
-  log_info "Compute resource rule already exists on profile"
+if [[ "$existing_links" -gt 0 ]]; then
+  log_info "Compute resource link already exists on profile"
 else
-  log_info "Adding compute resource rule for VSI ${L2VPN_VSI_ID}"
-  ibmcloud iam trusted-profile-rule-create "$TRUSTED_PROFILE_ID" \
-    --type "Profile-CR" \
-    --conditions "claim:instance_id,operator:EQUALS,value:${L2VPN_VSI_ID}" \
-    --cr-type "VSI" \
-    --output json >/dev/null
-  log_pass "Compute resource rule added"
+  log_info "Creating direct CR link for VSI ${L2VPN_VSI_ID}"
+  VSI_CRN=$(ibmcloud is instance "$L2VPN_VSI_ID" --output json 2>/dev/null | jq -r '.crn')
+  if [[ -z "$VSI_CRN" || "$VSI_CRN" == "null" ]]; then
+    log_error "Failed to get CRN for VSI ${L2VPN_VSI_ID}"
+    exit 1
+  fi
+
+  link_result=$(curl -sf -X POST "https://iam.cloud.ibm.com/v1/profiles/${TRUSTED_PROFILE_ID}/links" \
+    -H "Authorization: $(ic_token)" \
+    -H "Content-Type: application/json" \
+    -d "{\"cr_type\": \"VSI\", \"link\": {\"crn\": \"${VSI_CRN}\"}}")
+
+  link_id=$(echo "$link_result" | jq -r '.id // empty')
+  if [[ -z "$link_id" ]]; then
+    log_error "Failed to create CR link: $(echo "$link_result" | jq -r '.errors[0].message // "unknown error"')"
+    exit 1
+  fi
+  log_pass "Compute resource link created: $link_id"
 fi
 
 # ── Step 4: Attach IAM policy — Viewer on VPC service ──

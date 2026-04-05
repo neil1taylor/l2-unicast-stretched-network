@@ -17,6 +17,9 @@ IAM_EXPIRY=0
 log() { logger -t "$TAG" "$*"; }
 
 # ── Authentication ──
+# Uses the VPC metadata service to obtain IAM tokens in a single call.
+# This avoids the external iam.cloud.ibm.com endpoint which is subject
+# to account-level client ID enforcement (BXNIM0454E).
 
 # Get instance identity token from metadata service
 get_instance_token() {
@@ -26,12 +29,14 @@ get_instance_token() {
     -d '{"expires_in": 300}' | jq -r '.access_token // empty'
 }
 
-# Exchange instance identity token for IAM token
+# Exchange instance identity token for IAM token via metadata service
 get_iam_token() {
   local instance_token="$1"
-  curl -sf -X POST "https://iam.cloud.ibm.com/identity/token" \
-    -H "Content-Type: application/x-www-form-urlencoded" \
-    -d "grant_type=urn:ibm:params:oauth:grant-type:cr-token&cr_token=${instance_token}&profile_id=${TRUSTED_PROFILE_ID}"
+  curl -sf -X POST "http://169.254.169.254/instance_identity/v1/iam_token?version=2022-08-08" \
+    -H "Metadata-Flavor: ibm" \
+    -H "Accept: application/json" \
+    -H "Authorization: Bearer ${instance_token}" \
+    -d "{\"trusted_profile\": {\"id\": \"${TRUSTED_PROFILE_ID}\"}}"
 }
 
 # Refresh IAM token if expired or within 60s of expiry
@@ -100,10 +105,10 @@ get_desired_ips() {
   echo "$ips" | sort -u | grep -v '^$' || true
 }
 
-# Get current /32 routes managed by this daemon (192.168.10.X/32 via GATEWAY)
+# Get current /32 routes managed by this daemon (192.168.10.X/32 dev SUBNET_A_IFACE)
 get_current_ips() {
-  ip route show | awk -v gw="$GATEWAY" \
-    '/^192\.168\.10\.[0-9]+\/32/ && $0 ~ "via " gw { split($1,a,"/"); print a[1] }' | sort -u
+  ip route show | awk -v iface="$SUBNET_A_IFACE" \
+    '/^192\.168\.10\.[0-9]+/ && $0 ~ "dev " iface { split($1,a,"/"); print a[1] }' | sort -u
 }
 
 reconcile_routes() {
@@ -122,8 +127,8 @@ reconcile_routes() {
   while IFS= read -r ip; do
     [[ -z "$ip" ]] && continue
     if ! echo "$current" | grep -qx "$ip"; then
-      ip route replace "${ip}/32" via "$GATEWAY"
-      log "Added route: ${ip}/32 via ${GATEWAY}"
+      ip route replace "${ip}/32" dev "$SUBNET_A_IFACE"
+      log "Added route: ${ip}/32 dev ${SUBNET_A_IFACE}"
       added=$((added + 1))
     fi
   done <<< "$desired"
@@ -133,7 +138,7 @@ reconcile_routes() {
   while IFS= read -r ip; do
     [[ -z "$ip" ]] && continue
     if ! echo "$desired" | grep -qx "$ip"; then
-      ip route del "${ip}/32" via "$GATEWAY" 2>/dev/null
+      ip route del "${ip}/32" dev "$SUBNET_A_IFACE" 2>/dev/null
       log "Removed stale route: ${ip}/32"
       removed=$((removed + 1))
     fi
@@ -159,14 +164,14 @@ main() {
   # shellcheck disable=SC1090
   source "$CONFIG_FILE"
 
-  for var in SUBNET_A_ID GATEWAY REGION POLL_INTERVAL TRUSTED_PROFILE_ID; do
+  for var in SUBNET_A_ID SUBNET_A_IFACE REGION POLL_INTERVAL TRUSTED_PROFILE_ID; do
     if [[ -z "${!var:-}" ]]; then
       log "ERROR: Required config variable $var is not set"
       exit 1
     fi
   done
 
-  log "Starting (subnet=${SUBNET_A_ID}, gateway=${GATEWAY}, interval=${POLL_INTERVAL}s)"
+  log "Starting (subnet=${SUBNET_A_ID}, iface=${SUBNET_A_IFACE}, interval=${POLL_INTERVAL}s)"
 
   # Immediate first reconciliation
   if ensure_iam_token; then

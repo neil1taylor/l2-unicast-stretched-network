@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Stage 4: End-to-end ping between VPC and on-premises (via VXLAN bridge)
+# Stage 5: End-to-end ping between VPC and on-premises (via VXLAN bridge)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../lib/common.sh"
 source "${SCRIPT_DIR}/../../lib/ssh.sh"
 init
 
-log_info "Stage 4: End-to-End Ping"
+log_info "Stage 5: End-to-End Ping"
 
 require_subnet_a_ssh "$TEST_VSI_1_IP" "test-vsi-1"
 
@@ -32,15 +32,15 @@ LOSS=$(echo "$RESULT" | grep -oE '[0-9]+% packet loss' | grep -oE '^[0-9]+')
 
 if [[ "$LOSS" == "0" ]]; then
   RTT=$(echo "$RESULT" | grep -oE 'min/avg/max.*= [0-9./]+' | grep -oE '[0-9./]+$')
-  log_pass "VPC -> on-prem (VM-B): 0% loss (rtt: $RTT ms)"
+  log_pass "VMware VM-B: 0% loss (rtt: $RTT ms)"
 else
-  log_fail "VPC -> on-prem (VM-B): ${LOSS}% packet loss"
+  log_fail "VMware VM-B: ${LOSS}% packet loss"
   FAILURES=$((FAILURES + 1))
 fi
 
 if [[ "$FAILURES" -eq 0 ]]; then
-  log_pass "Stage 4 PASSED: End-to-end connectivity verified"
+  log_pass "Stage 5 PASSED: End-to-end connectivity verified"
 else
-  log_fail "Stage 4 FAILED: $FAILURES ping test(s) failed"
+  log_fail "Stage 5 FAILED: $FAILURES ping test(s) failed"
   exit 1
 fi

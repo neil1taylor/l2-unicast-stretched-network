@@ -32,23 +32,26 @@ run_stage() {
   fi
 }
 
-# Run stages 1-5 automatically
-run_stage 1 "WireGuard + VXLAN Bridge"    "${SCRIPT_DIR}/01-tunnel.sh"
-run_stage 2 "Bridge FDB Verification"     "${SCRIPT_DIR}/02-bridge-fdb.sh"
-run_stage 3 "ARP Suppression"             "${SCRIPT_DIR}/03-arp-verify.sh"
-run_stage 4 "End-to-End Ping"             "${SCRIPT_DIR}/04-e2e-ping.sh"
-run_stage 5 "WireGuard/VXLAN/Bridge Health" "${SCRIPT_DIR}/05-vxlan-health.sh"
+# Run stages 1-8 automatically
+run_stage 1 "WireGuard + VXLAN Bridge"      "${SCRIPT_DIR}/01-tunnel.sh"
+run_stage 2 "Bridge FDB Verification"       "${SCRIPT_DIR}/02-bridge-fdb.sh"
+run_stage 3 "Routing Health"                "${SCRIPT_DIR}/03-routing-health.sh"
+run_stage 4 "ARP Suppression"               "${SCRIPT_DIR}/04-arp-verify.sh"
+run_stage 5 "End-to-End Ping (VMware VMs)"  "${SCRIPT_DIR}/05-e2e-ping.sh"
+run_stage 6 "End-to-End TCP (VMware VMs)"   "${SCRIPT_DIR}/06-e2e-tcp.sh"
+run_stage 7 "Internet via VMware T1/T0"     "${SCRIPT_DIR}/07-internet-via-vmware.sh"
+run_stage 8 "WireGuard/VXLAN/Bridge Health" "${SCRIPT_DIR}/08-vxlan-health.sh"
 
-# Stage 6 is optional — run if --with-migration flag is passed
+# Stage 9 is optional — run if --with-migration flag is passed
 if [[ "${1:-}" == "--with-migration" ]]; then
   MIGRATION_ARGS=""
   if [[ "${2:-}" == "--no-cleanup" ]]; then
     MIGRATION_ARGS="--no-cleanup"
   fi
-  run_stage 6 "VM Migration Simulation" "${SCRIPT_DIR}/06-migration.sh" $MIGRATION_ARGS
+  run_stage 9 "VM Migration Simulation" "${SCRIPT_DIR}/09-migration.sh" $MIGRATION_ARGS
 else
   echo ""
-  log_info "Stage 6 (Migration) skipped — use --with-migration to include"
+  log_info "Stage 9 (Migration) skipped — use --with-migration to include"
 fi
 
 # Print summary
@@ -60,13 +63,16 @@ echo "════════════════════════�
 STAGE_NAMES=(
   [1]="WireGuard + VXLAN Bridge"
   [2]="Bridge FDB Verification"
-  [3]="ARP Suppression"
-  [4]="End-to-End Ping"
-  [5]="WireGuard/VXLAN/Bridge Health"
-  [6]="VM Migration Simulation"
+  [3]="Routing Health"
+  [4]="ARP Suppression"
+  [5]="End-to-End Ping (VMware VMs)"
+  [6]="End-to-End TCP (VMware VMs)"
+  [7]="Internet via VMware T1/T0"
+  [8]="WireGuard/VXLAN/Bridge Health"
+  [9]="VM Migration Simulation"
 )
 
-for i in $(seq 1 6); do
+for i in $(seq 1 9); do
   result="${RESULTS[$i]:-SKIP}"
   name="${STAGE_NAMES[$i]}"
   case "$result" in
