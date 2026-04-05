@@ -61,6 +61,9 @@ bash scripts/build/09-test-vsi-provision.sh
 bash scripts/build/10-configure-l2vpn-vsi.sh
 bash scripts/build/11-configure-vmware-tunnel.sh
 
+# 3b. Deploy health & config web UI (optional)
+bash scripts/build/12-deploy-health-server.sh
+
 # 4. Test
 bash scripts/test/run-all.sh
 bash scripts/test/run-all.sh --with-migration
@@ -107,6 +110,7 @@ This eliminates the MTU penalty from tunnel encapsulation (inner MTU goes from 1
 | `09-test-vsi-provision.sh` | Test VSIs on Subnet A |
 | `10-configure-l2vpn-vsi.sh` | WireGuard + VXLAN bridge on L2 VPN VSI, deploy route daemon |
 | `11-configure-vmware-tunnel.sh` | WireGuard + VXLAN bridge on VMware L2 VPN Host, static ARP entries |
+| `12-deploy-health-server.sh` | Deploy health & config web UI to both L2 VPN devices ([docs](docs/health-ui.md)) |
 | `99-teardown.sh` | Delete all resources in reverse dependency order |
 
 ### Daemon (deployed to L2 VPN VSI by script 10)
@@ -143,3 +147,4 @@ This eliminates the MTU penalty from tunnel encapsulation (inner MTU goes from 1
 - **[docs/tutorial.md](docs/tutorial.md)** — Step-by-step deployment guide: prerequisites, each step with expected output, verification, troubleshooting, teardown, and recovery
 - **[design.md](design.md)** — Full technical design: HCX comparison, VPC fabric internals, all 6 traffic flows, /32 route architecture, performance considerations, troubleshooting
 - **[docs/vpc-l2-behavior.md](docs/vpc-l2-behavior.md)** — VPC L2 fabric behavior findings from testing
+- **[docs/health-ui.md](docs/health-ui.md)** — Health & config web UI: deployment, API reference, config change workflow, troubleshooting
