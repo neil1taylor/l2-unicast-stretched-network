@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
-from app.health import collect_all, collect_network_peers, collect_route_daemon_logs, collect_system_info
+from app.health import collect_all, collect_managed_routes, collect_network_peers, collect_route_daemon_logs, collect_system_info
 
 router = APIRouter()
 
@@ -45,6 +45,22 @@ async def network_peers_fragment(request: Request):
         request,
         "fragments/network_peers.html",
         {"peers": peers},
+    )
+
+
+@router.get("/api/route-daemon/routes")
+async def get_managed_routes(request: Request):
+    return collect_managed_routes()
+
+
+@router.get("/route-daemon/routes", response_class=HTMLResponse)
+async def managed_routes_fragment(request: Request):
+    routes = collect_managed_routes()
+    templates = request.app.state.templates
+    return templates.TemplateResponse(
+        request,
+        "fragments/managed_routes.html",
+        {"routes": routes},
     )
 
 

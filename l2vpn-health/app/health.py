@@ -228,6 +228,24 @@ def collect_iptables_mangle() -> list[dict]:
     return rules
 
 
+def collect_managed_routes() -> list[dict]:
+    """Collect /32 host routes managed by the route daemon (on Subnet A NIC)."""
+    # Find the Subnet A interface from route daemon config
+    conf_result = _run(["bash", "-c", "source /etc/l2vpn-route-daemon.conf 2>/dev/null && echo $SUBNET_A_IFACE"])
+    iface = conf_result.stdout.strip() or "ens9"
+
+    result = _run(["ip", "route", "show", "dev", iface])
+    routes = []
+    for line in result.stdout.strip().split("\n"):
+        if not line:
+            continue
+        # e.g. "192.168.10.5 scope link"
+        parts = line.split()
+        if parts:
+            routes.append({"dest": parts[0], "device": iface, "rule": line.strip()})
+    return routes
+
+
 def collect_system_info() -> dict:
     """Collect full system network info."""
     return {

@@ -26,7 +26,16 @@
     <p>Loading...</p>
 </div>
 
-<h2>Route Daemon
+<h2>Route Daemon — Managed /32 Routes</h2>
+<p class="muted">Host routes on Subnet A NIC, maintained by the route daemon for return traffic to VPC VSIs.</p>
+<div id="managed-routes"
+     hx-get="/route-daemon/routes"
+     hx-trigger="load, every 15s"
+     hx-swap="innerHTML">
+    <p>Loading...</p>
+</div>
+
+<h2>Route Daemon — Logs
     <button hx-get="/route-daemon/logs?lines=30"
             hx-target="#route-daemon-logs"
             hx-swap="innerHTML"

@@ -1,0 +1,14 @@
+{% if routes %}
+<table>
+    <tr><th>Destination</th><th>Device</th></tr>
+    {% for route in routes %}
+    <tr>
+        <td><code>{{ route.dest }}</code></td>
+        <td><code>{{ route.device }}</code></td>
+    </tr>
+    {% endfor %}
+</table>
+<p class="muted">{{ routes | length }} managed route(s) — one per Subnet A VSI</p>
+{% else %}
+<p class="muted">No managed /32 routes (route daemon may not have reconciled yet)</p>
+{% endif %}
