@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div id="health-cards"
+     hx-get="/health/dashboard"
+     hx-trigger="every 5s"
+     hx-swap="innerHTML">
+    {% include "fragments/health_card.html" %}
+</div>
+{% endblock %}

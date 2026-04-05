@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>L2 VPN — {% block title %}Dashboard{% endblock %}</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="/static/htmx.min.js"></script>
+</head>
+<body>
+    <nav class="topnav">
+        <span class="brand">L2 VPN</span>
+        <a href="/dashboard" class="{% if active == 'dashboard' %}active{% endif %}">Dashboard</a>
+        <a href="/config" class="{% if active == 'config' %}active{% endif %}">Config</a>
+        <a href="/services" class="{% if active == 'services' %}active{% endif %}">Services</a>
+    </nav>
+    <main>
+        {% block content %}{% endblock %}
+    </main>
+</body>
+</html>

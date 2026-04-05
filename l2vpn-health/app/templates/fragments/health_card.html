@@ -1,0 +1,39 @@
+{% for name, device in devices.items() %}
+<div class="card status-{{ device.overall }}">
+    <h2>{{ name }}
+        <span class="dot dot-{{ device.overall }}"></span>
+        {{ device.overall }}
+    </h2>
+    <table>
+        <tr><th>Component</th><th>Status</th><th>Details</th></tr>
+        {% for comp_name, comp in device.components.items() %}
+        <tr>
+            <td>{{ comp_name }}</td>
+            <td><span class="dot dot-{{ comp.status }}"></span> {{ comp.status }}</td>
+            <td>
+                {% if comp_name == "wireguard" %}
+                    Handshake: {{ comp.last_handshake_secs }}s ago |
+                    TX: {{ comp.tx_bytes | filesizeformat }} |
+                    RX: {{ comp.rx_bytes | filesizeformat }}
+                {% elif comp_name == "vxlan" %}
+                    VNI: {{ comp.vni }} | Remote: {{ comp.remote_ip }} |
+                    Neigh suppress: {{ comp.neigh_suppress }}
+                {% elif comp_name == "bridge" %}
+                    Ports: {{ comp.ports | join(", ") }} |
+                    FDB dynamic: {{ comp.fdb_dynamic_count }}
+                {% elif comp_name == "routing" %}
+                    {{ comp.host_routes | length }} host route(s)
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+        {% for svc_name, svc_state in device.services.items() %}
+        <tr>
+            <td>{{ svc_name }}</td>
+            <td><span class="dot dot-{% if svc_state == 'active' %}healthy{% elif svc_state == 'failed' %}down{% else %}degraded{% endif %}"></span> {{ svc_state }}</td>
+            <td>systemd service</td>
+        </tr>
+        {% endfor %}
+    </table>
+</div>
+{% endfor %}
