@@ -46,7 +46,7 @@ This document uses networking terms that may not be familiar to all readers. Thi
 | **Overlay network** | A virtual network built on top of an existing ("underlay") network. Traffic between overlay endpoints is encapsulated — wrapped inside underlay packets — so the underlay doesn't need to understand the overlay's addresses. This project uses VXLAN as the overlay. |
 | **Underlay** | The physical or cloud network that carries encapsulated overlay traffic. In this project, the underlay is the VPC fabric + Transit Gateway. |
 | **VXLAN (Virtual Extensible LAN)** | An overlay protocol that encapsulates L2 Ethernet frames inside UDP packets. This lets two endpoints on different L3 networks (VPC and VMware) behave as if they're on the same L2 segment. Each VXLAN tunnel has a **VNI** (VXLAN Network Identifier, e.g., VNI 100) to distinguish different overlay segments. Uses UDP port 4789. |
-| **WireGuard** | A modern, lightweight VPN tunnel that encrypts all traffic between two endpoints. In this project, WireGuard is used to encrypt the VXLAN traffic — required because VPC's fabric inspects and drops unencrypted VXLAN. WireGuard uses UDP port 51820. |
+| **WireGuard** | A modern, lightweight VPN tunnel that encrypts all traffic between two endpoints. In this project, WireGuard encrypts the VXLAN traffic — required because the VPC fabric validates source MAC/IP on all frames and drops unknown unicast, which would block bridged VMware traffic. Encryption makes the payload opaque so these checks don't apply. Uses UDP port 51820. |
 | **Tunnel** | A point-to-point connection between two endpoints where traffic is encapsulated (and optionally encrypted). WireGuard creates an encrypted tunnel; VXLAN creates an L2 overlay tunnel inside it. |
 | **Encapsulation** | Wrapping one protocol's data inside another protocol's packet. VXLAN encapsulates Ethernet frames in UDP; WireGuard encapsulates the VXLAN-over-UDP in encrypted UDP. Each layer adds headers, which is why the inner MTU must be reduced. |
 
@@ -187,14 +187,13 @@ The suppression of all BUM traffic is why this is a **unicast stretched network*
 
 | Fabric Behavior | Consequence | Project Workaround |
 |---|---|---|
-| Drops unknown unicast (no BUM) | VXLAN frames with unknown inner MACs are rejected | WireGuard encryption makes VXLAN payload opaque to fabric |
+| Drops unknown unicast (no BUM) | Frames with unrecognised MACs are dropped | WireGuard encryption makes VXLAN payload opaque to fabric |
 | ARP proxy (no broadcast) | Fabric won't forward ARP for IPs it doesn't own | Bridge handles ARP locally; `neigh_suppress` caches responses |
-| Validates source IP/MAC | Bridged frames with non-VSI source IP are dropped | IP spoofing enabled on VNI (`allow_ip_spoofing: true`) |
-| VNI encapsulation inspects inner payload | Unencrypted VXLAN inner headers don't match fabric's known bindings | WireGuard makes payload opaque (encrypted UDP on port 51820) |
+| Validates source IP/MAC | Bridged frames with non-VSI source IP/MAC are dropped | IP spoofing enabled on VNI (`allow_ip_spoofing: true`) + WireGuard hides bridged frames |
 | No broadcast domain (no BUM) | Gratuitous ARP is not flooded by the fabric | GARP is handled by the Linux bridge, not the VPC fabric |
 | **Same-subnet traffic is L2-switched** | TTL is not decremented, egress CRs never fire for destinations within the subnet CIDR | See "Same-Subnet Routing Limitation" below |
 
-In short: the fabric sees WireGuard as ordinary encrypted UDP traffic between the L2 VPN VSI and the VMware endpoint. It has no visibility into the VXLAN frames inside, so none of its validation rules apply to the bridged traffic.
+In short: WireGuard encrypts the VXLAN traffic so the fabric sees ordinary UDP between the L2 VPN VSI and the VMware endpoint. The source MAC/IP validation and unknown unicast rules don't apply to the bridged frames inside.
 
 > **Note on "L3 only":** Empirical testing (see `docs/vpc-l2-behavior.md`) shows the fabric does NOT decrement TTL for intra-subnet traffic — it switches at L2 within a subnet. The fabric is "L3-like" in its control plane (proxy-ARP, no broadcast, source validation) but switches unicast IP/ARP traffic at L2. Non-IP ethertypes (raw L2 frames, 802.1Q tags) are dropped.
 
@@ -269,16 +268,19 @@ Traffic classification:
 
 IP spoofing must be enabled on **both** the primary VNI (ens3, Subnet B) and secondary VNI (ens9, Subnet A) to allow forwarding packets with non-local source IPs.
 
-#### Route Daemon
+#### Route and VMware IP Daemon
 
-These /32 routes are **automated** by a daemon (`l2vpn-route-daemon`) running on the L2 VPN VSI:
+The `/32 return routes` and `VMware VNI reserved IPs + TEE+DROP rules` are both **automated** by a single daemon (`l2vpn-route-daemon`) running on the L2 VPN VSI:
 
 1. **Authentication:** Uses an IBM Cloud Trusted Profile with a direct CR link to the VSI. The daemon obtains an instance identity token from the VPC metadata service (`169.254.169.254`), then exchanges it for an IAM token via the metadata service's `/instance_identity/v1/iam_token` endpoint (bypasses account-level client ID enforcement on the external `iam.cloud.ibm.com` endpoint). Tokens are cached until near-expiry (~60 min).
 2. **Polling:** Every 60 seconds, queries `GET /v1/instances` and filters for VSIs on Subnet A by subnet ID.
-3. **Reconciliation:** Compares desired IPs (from API) with current `/32 dev <subnet_a_iface>` routes in the `192.168.10.0/24` range. Adds missing routes, removes stale ones.
-4. **Safety:** On API or token failure, the daemon logs a warning and keeps existing routes — it never flushes routes on error.
+3. **Route reconciliation:** Compares desired VPC VSI IPs (from API) with current `/32 dev <subnet_a_iface>` routes. Adds missing routes, removes stale ones.
+4. **VMware IP discovery:** Polls `ip neigh show dev br0` to discover VMware VMs from the bridge neighbor table. Excludes infrastructure IPs (.253, .254, VNI primary, T1 gateway .1) and VPC VSI IPs (from step 2). Remaining IPs are VMware VMs.
+5. **VMware IP management:** For each discovered VMware IP not yet reserved on the secondary VNI, creates a VNI reserved IP via `POST /v1/subnets/{id}/reserved_ips` + `PUT /v1/virtual_network_interfaces/{id}/ips/{rip_id}` and adds TEE+DROP iptables rules. For VMware IPs that disappear (neighbor FAILED/absent for 5 consecutive cycles), removes the reserved IP and TEE+DROP rules. Auto-managed IPs are named `l2ext-auto-{last-octet}`.
+6. **State persistence:** Writes auto-managed VMware IPs to `/var/lib/l2ext/vmware-ips.state`. The bridge setup script reads this at boot to restore TEE+DROP rules before the daemon's first cycle.
+7. **Safety:** On API or token failure, the daemon logs a warning and keeps existing state — it never flushes routes or removes reservations on error.
 
-The daemon is deployed by script 10 and managed via systemd (`l2vpn-route-daemon.service`). The trusted profile and metadata service are provisioned by script 07. When a VM migrates from VMware to VPC and a new VSI appears on Subnet A, the daemon picks up the new IP within one poll cycle.
+The daemon is deployed by script 10 and managed via systemd (`l2vpn-route-daemon.service`). The trusted profile and metadata service are provisioned by script 07. When a VM migrates from VMware to VPC and a new VSI appears on Subnet A, the daemon picks up the new IP within one poll cycle. When a new VMware VM appears and sends any traffic, its IP is discovered from the bridge neighbor table and reserved on the VNI within one poll cycle.
 
 ### Secondary IP Approach (Tested — Does Not Work for Forwarding)
 
@@ -323,15 +325,18 @@ The practical outcome is unchanged — secondary IPs cannot be used for forwardi
 Since the fabric delivers to ens9 and iptables PREROUTING runs before the kernel's local delivery decision, `iptables TEE+DROP` redirects the packet to VMware before the kernel accepts it. This is now the production mechanism for VPC Subnet A → VMware traffic.
 
 ```bash
-# On L2 VPN VSI — ens9 has .50/.60/.253 as secondary reserved IPs on the VNI
+# On L2 VPN VSI — ens9 has VMware IPs as secondary reserved IPs on the VNI
 # TEE copies packet to VMware bridge IP (192.168.10.253) via br0/vxlan0
 # DROP discards the local copy so kernel never accepts it
-iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.50 -j TEE --gateway 192.168.10.253
-iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.50 -j DROP
-iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.60 -j TEE --gateway 192.168.10.253
-iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.60 -j DROP
+
+# Static: bridge gateway (always present)
 iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.253 -j TEE --gateway 192.168.10.253
 iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.253 -j DROP
+
+# Auto-managed by route daemon: VMware VM IPs (discovered from br0 neighbor table)
+# e.g., for VM-A (.50) the daemon adds:
+iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.50 -j TEE --gateway 192.168.10.253
+iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.50 -j DROP
 ```
 
 **Traffic flow (confirmed working):**
@@ -351,7 +356,7 @@ iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.253 -j DROP
 **Why this approach avoids VPC detection:**
 The ip rule priority test proved VPC monitors the kernel's FIB/routing state. But iptables TEE+DROP operates in the **netfilter** layer, which is separate from the routing tables. VPC's hypervisor introspection does not appear to monitor netfilter rules.
 
-**Adding new VMware VMs:** Reserve the new VM's IP on the secondary VNI (VPC API), add a TEE+DROP rule on ens9, and add the IP to `TEE_DEST_IPS` in `/etc/l2ext/l2ext.conf`. **Limit: 8 IPs per VNI** (1 primary + 7 secondary). Scale beyond this with additional VNIs.
+**Adding new VMware VMs:** Automatic. The route daemon discovers new VMware VMs from the br0 neighbor table each poll cycle (60s). When a new IP appears that isn't infrastructure (.253, .254, VNI primary) and isn't a VPC VSI, the daemon reserves it on the secondary VNI via the VPC API and adds TEE+DROP iptables rules. When a VM disappears (neighbor FAILED/absent for 5 consecutive cycles), the daemon removes the reservation and rules. State is persisted to `/var/lib/l2ext/vmware-ips.state` for boot restoration. Only infrastructure IPs (.253 bridge gateway, .254 bridge overlay) are statically reserved by script 06. **Limit: 8 IPs per VNI** (1 primary + 7 secondary). Scale beyond this with additional VNIs.
 
 **Adding new VPC VSIs:** The /32 route daemon picks up new VSIs automatically within one poll cycle (60s). Proxy ARP on br0 handles VMware-side ARP resolution — no manual ARP entries needed.
 
@@ -464,11 +469,12 @@ Without suppression, every ARP broadcast floods across the tunnel. With hundreds
 
 ### Migration
 
-1. **Power off** VM-A on VMware — MAC ages out of bridge FDB
-2. **Provision** a new VPC VSI on Subnet A with the same IP (192.168.10.50)
-3. **Route daemon** detects the new VSI within 60s — adds /32 route for .50 → VPC gateway
-4. Return traffic to .50 now routes via /32 → VPC gateway → new VSI instead of the tunnel
-5. Outbound from new VSI: egress CR → L2 VPN VSI → VMware → NSX T1 → internet (same as flow 5)
+1. **Power off** VM-A on VMware — MAC ages out of bridge FDB, neighbor entry becomes FAILED
+2. **Route daemon** detects .50 is stale after 5 consecutive cycles (~5 min) — removes VNI reserved IP and TEE+DROP rules
+3. **Provision** a new VPC VSI on Subnet A with the same IP (192.168.10.50)
+4. **Route daemon** detects the new VSI within 60s — adds /32 route for .50 → VPC gateway
+5. Return traffic to .50 now routes via /32 → VPC gateway → new VSI instead of the tunnel
+6. Outbound from new VSI: egress CR → L2 VPN VSI → VMware → NSX T1 → internet (same as flow 5)
 
 ### Transit Gateway Prefix Filters
 

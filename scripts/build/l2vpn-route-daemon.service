@@ -1,5 +1,5 @@
 [Unit]
-Description=L2 VPN /32 Route Reconciliation Daemon
+Description=L2 VPN Route and VMware IP Reconciliation Daemon
 After=l2vpn-vsi-bridge.service
 Requires=l2vpn-vsi-bridge.service
 

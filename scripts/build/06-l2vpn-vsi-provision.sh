@@ -79,8 +79,10 @@ else
   done
 fi
 
-# Reserve VMware IPs on the VNI — fabric will proxy-ARP for these
-for entry in "l2ext-vmware-50:${VMWARE_VM_A_IP}" "l2ext-vmware-60:${VMWARE_VM_B_IP}" "l2ext-vmware-253:192.168.10.253" "l2ext-bridge-254:192.168.10.254"; do
+# Reserve infrastructure IPs on the VNI — fabric will proxy-ARP for these.
+# VMware VM IPs (.50, .60, etc.) are auto-managed by the route daemon which
+# discovers them from the bridge neighbor table (see l2vpn-route-daemon.sh).
+for entry in "l2ext-vmware-253:192.168.10.253" "l2ext-bridge-254:192.168.10.254"; do
   rip_name="${entry%%:*}"
   rip_addr="${entry##*:}"
 
@@ -105,4 +107,5 @@ log_info "  Instance:   $L2VPN_VSI_ID"
 log_info "  NIC:        $L2VPN_NIC_ID"
 log_info "  Private IP: $L2VPN_PRIVATE_IP"
 log_info "  IP spoofing: enabled"
-log_info "  Secondary NIC: Subnet A (ens9) with reserved IPs for TEE+DROP"
+log_info "  Secondary NIC: Subnet A (ens9) with static IPs (.253, .254)"
+log_info "  VMware VM IPs: auto-managed by route daemon"

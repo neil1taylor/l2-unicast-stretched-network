@@ -34,7 +34,7 @@ VPC Subnet A (192.168.10.0/24)   VPC Subnet B (192.168.20.0/24)             VMwa
 
 #### VPC → VMware data path
 
-1. Test VSI ARPs for VMware IP — VPC fabric proxy-ARPs (IP must be reserved on ens9 VNI)
+1. Test VSI ARPs for VMware IP — VPC fabric proxy-ARPs (IP must be reserved on ens9 VNI; auto-managed by route daemon)
 2. Test VSI sends packet to VPC virtual router — VPC delivers to ens9 (reserved IP match)
 3. iptables TEE copies packet to gateway .253 (VMware bridge MAC) via br0, then DROP
 4. Packet crosses br0 → vxlan0 → wg0 → TGW → VMware wg0 → vxlan0 → br0 → ens224 → VM
@@ -63,16 +63,17 @@ VPC Subnet A (192.168.10.0/24)   VPC Subnet B (192.168.20.0/24)             VMwa
 
 ### Key Design Decisions
 
-- **WireGuard** encrypts the VXLAN transport — required because VPC fabric blocks unencrypted VXLAN unicast IP payloads
+- **WireGuard** encrypts the VXLAN transport — required because VPC fabric validates source MAC/IP and drops unknown unicast, which would block bridged VMware traffic
 - **VXLAN** runs over WireGuard IPs (172.16.255.1 ↔ 172.16.255.2), not directly over the underlay
 - **Bridge MAC** must match the physical NIC MAC: VNI MAC on VPC, ens224 MAC on VMware — otherwise the respective fabric (VPC/NSX) drops frames
 - **NSX MAC discovery profile** with `mac_learning_enabled` + `unknown_unicast_flooding_enabled` on the workload segment — required so NSX forwards frames with unknown (VPC) MACs
 - **T1 gateway** (`l2ext-t1`) — edge-backed with locale service, hosts the workload segment (192.168.10.0/24, gateway .1). L2 VPN Host connects ens224 (workload NIC) to this T1.
 - **IP spoofing** enabled on **both** VPC L2 VPN VSI VNIs (ens3 primary + ens9 secondary) — ens9 for forwarding bridged VMware VM frames, ens3 for forwarding internet reply traffic with non-VPC source IPs back to VPC via Subnet B
-- **Reserved IPs on secondary VNI** — each VMware IP (.50, .60, .253) must be reserved on the Subnet A VNI via the VPC API. The VPC fabric only proxy-ARPs and delivers traffic for API-reserved IPs (see `docs/vpc-l2-behavior.md` tests 06/07). Custom routes cannot substitute — without a reservation, the fabric never responds to ARP, so the sending VSI can never transmit the packet. **Limit: 8 IPs per VNI** (1 primary + 7 secondary). Scale beyond this with additional VNIs on the L2 VPN VSI.
+- **Reserved IPs on secondary VNI** — VMware IPs must be reserved on the Subnet A VNI via the VPC API for the fabric to proxy-ARP and deliver traffic (see `docs/vpc-l2-behavior.md` tests 06/07). Custom routes cannot substitute — without a reservation, the fabric never responds to ARP. Infrastructure IPs (.253 bridge gateway, .254 bridge overlay) are statically reserved by script 06. **VMware VM IPs are auto-managed** by the route daemon (`l2vpn-route-daemon.sh`), which discovers VMs from the br0 neighbor table and creates/removes VNI reservations + TEE+DROP iptables rules dynamically. **Limit: 8 IPs per VNI** (1 primary + 7 secondary). Scale beyond this with additional VNIs on the L2 VPN VSI.
 - **Proxy ARP on br0** — enabled so the L2 VPN VSI responds to VMware-side ARPs for VPC VSI IPs, providing the return path through the tunnel
 - **ens9 /24 route removal** — the kernel auto-creates a `192.168.10.0/24 dev ens9` route that conflicts with `192.168.10.0/24 dev br0`. Without removal, TEE'd packets resolve the gateway via ens9 instead of br0, creating an infinite loop. The bridge setup script removes this route on startup.
 - **/32 routes via ens9** — the route daemon creates `192.168.10.X/32 dev ens9` for each VPC VSI on Subnet A. These are more specific than the /24 on br0, so VPC-bound replies route via ens9 to the VPC fabric. Using `dev ens9` (not `via gateway dev br0`) is required for proxy ARP — Linux only proxy-ARPs when the route points to a different interface than the one the ARP arrived on.
+- **Auto-managed VMware IPs** — the route daemon (`l2vpn-route-daemon.sh`) polls `ip neigh show dev br0` each cycle to discover VMware VM IPs. When a new IP appears (not infrastructure, not a VPC VSI), the daemon reserves it on the secondary VNI and adds TEE+DROP iptables rules. When a VM disappears (neighbor FAILED/absent for 5 consecutive cycles), the daemon removes the reservation and rules. State is persisted to `/var/lib/l2ext/vmware-ips.state` for boot restoration.
 - **Policy routing for internet replies** — iptables marks packets arriving on br0 with non-local source IPs (`! -s 192.168.10.0/24 -d 192.168.10.0/24`, fwmark 200). `ip rule fwmark 200 table 200` routes them via Subnet B gateway (192.168.20.1) instead of ens9. This ensures symmetric VPC paths for TCP — VPC's infrastructure conntrack drops TCP replies that arrive on a different interface than the request. VMware VM replies (source in 192.168.10.0/24) are NOT marked and continue using the ens9 /32 routes.
 - **L2 VPN VSI default route via VMware bridge** — `default via 192.168.10.253 dev br0` sends all forwarded internet traffic through the tunnel to VMware T1/T0. Management routes (10.0.0.0/8, 161.26.0.0/16, 166.8.0.0/14, 169.254.169.254/32) are explicit via Subnet B gateway to keep SSH, API, DNS, and metadata on VPC.
 - **VMware bridge default route via T1** — `default via 192.168.10.1 dev br0` on the VMware L2 VPN Host so forwarded traffic reaches T1/T0. WireGuard underlay route (`192.168.20.0/24 via 10.134.159.121 dev ens192`) keeps tunnel traffic on the classic VLAN, avoiding circular dependency through NSX.

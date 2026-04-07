@@ -156,6 +156,6 @@ These findings refine why the VXLAN-over-WireGuard approach is necessary:
 
 - **No broadcast domain** means ARP for unknown (VMware) IPs cannot be resolved by the VPC fabric — the Linux bridge must handle ARP locally via `neigh_suppress`
 - **No GARP flooding** means MAC mobility events (VM migration) cannot be signalled via standard L2 mechanisms within VPC — the bridge FDB must be updated via `/32` route changes
-- **Source IP/MAC validation** means bridged frames from VMware with non-VPC source addresses are dropped — `allow_ip_spoofing` on the VNI and WireGuard encapsulation (making payload opaque) are both required
+- **Source IP/MAC validation** means bridged frames from VMware with non-VPC source addresses are dropped — `allow_ip_spoofing` on the VNI and WireGuard encryption (so these validations don't apply to bridged frames) are both required
 - **No TTL decrement** for intra-subnet traffic means VPC does switch at L2 within a subnet — the limitation is not that the fabric "can't do L2" but that it only does **controlled, validated unicast L2** with proxy-ARP as the sole discovery mechanism
 - **VLAN tags stripped** means VLAN-based segmentation cannot be used within a VPC subnet — all segmentation must use separate subnets or overlay tunnels

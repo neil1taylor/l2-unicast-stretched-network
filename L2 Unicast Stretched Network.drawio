@@ -234,4 +234,834 @@
       </root>
     </mxGraphModel>
   </diagram>
+  <diagram id="flow1-vpc-to-vmware" name="Flow 1: VPC → VMware VM">
+    <mxGraphModel dx="1426" dy="854" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="F1TITLE" value="&lt;b&gt;Flow 1: VPC VSI -&amp;gt; VMware VM (TEE+DROP)&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#00B050;strokeColor=#00B050;fontSize=14;fontColor=#FFFFFF;fontStyle=1;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="30" y="0" width="1380" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F1100" value="IBM Cloud VPC" style="shape=mxgraph.ibm2.group;ibmNoTitle=0;ibmBorderColor=#006699;ibmBGColor=#EBF5FB;fontStyle=1;fontSize=12;fontColor=#006699;strokeColor=#006699;strokeWidth=2;fillColor=#EBF5FB;verticalAlign=top;spacingTop=5;" parent="1" vertex="1">
+          <mxGeometry x="30" y="40" width="680" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="F1101" value="Subnet A  192.168.10.0/24" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=10;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="50" y="90" width="240" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="F1102" value="Subnet B  192.168.20.0/24" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;fontSize=10;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="310" y="90" width="380" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="F1103" value="VMware On-Premises" style="shape=mxgraph.ibm2.group;ibmNoTitle=0;ibmBorderColor=#5D7B8A;ibmBGColor=#F2F3F4;fontStyle=1;fontSize=12;fontColor=#5D7B8A;strokeColor=#5D7B8A;strokeWidth=2;fillColor=#F2F3F4;verticalAlign=top;spacingTop=5;" parent="1" vertex="1">
+          <mxGeometry x="870" y="40" width="540" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="F1104" value="NSX Overlay  192.168.10.0/24" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=10;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="890" y="90" width="500" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="F1200" value="&lt;b&gt;test-vsi-1&lt;/b&gt;
+.4" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="80" y="180" width="170" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F1201" value="&lt;b&gt;test-vsi-2&lt;/b&gt;
+.5" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="80" y="310" width="170" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F1202" value="&lt;b&gt;L2 VPN VSI&lt;/b&gt;
+
+ens9 (VNI, Subnet A)
+ens3 (Subnet B, .20.4)
+br0 = ens3 + vxlan0 (.254/24)
+wg0 (172.16.255.1)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=9;arcSize=8;align=left;spacingLeft=8;verticalAlign=top;spacingTop=6;" parent="1" vertex="1">
+          <mxGeometry x="330" y="140" width="200" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="F1300" value="&lt;b&gt;L2 VPN Host&lt;/b&gt;
+
+ens224 (workload)
+br0 = ens224 + vxlan0 (.253/24)
+wg0 (172.16.255.2)
+ens192 (VLAN 832)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f2f3f4;strokeColor=#5D7B8A;fontSize=9;arcSize=8;align=left;spacingLeft=8;verticalAlign=top;spacingTop=6;" parent="1" vertex="1">
+          <mxGeometry x="910" y="140" width="200" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="F1301" value="&lt;b&gt;VM-A&lt;/b&gt;
+.50" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1160" y="160" width="120" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F1302" value="&lt;b&gt;VM-B&lt;/b&gt;
+.60" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1160" y="280" width="120" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F1150" value="VPC Fabric (proxy ARP)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F5E9;strokeColor=#82b366;fontSize=8;fontStyle=2;arcSize=20;" parent="1" vertex="1">
+          <mxGeometry x="50" y="130" width="240" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="F1350" value="TGW" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=9;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="740" y="190" width="60" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F1400" value="VXLAN over WireGuard
+VNI 100, UDP 51820" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=8;fontColor=#666666;fontStyle=2;" parent="1" vertex="1">
+          <mxGeometry x="720" y="225" width="140" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F1T1" value="&lt;b&gt;T1&lt;/b&gt; .1 (GW)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#5C6BC0;fontSize=9;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1160" y="400" width="100" height="35" as="geometry" />
+        </mxCell>
+        <mxCell id="F1T0" value="&lt;b&gt;T0&lt;/b&gt; SNAT" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#5C6BC0;fontSize=9;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1000" y="400" width="90" height="35" as="geometry" />
+        </mxCell>
+        <mxCell id="F1T1T0" style="endArrow=block;endFill=1;strokeColor=#5C6BC0;strokeWidth=1;" parent="1" edge="1" source="F1T1" target="F1T0">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F1S1" value="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#00B050;strokeColor=#00B050;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="70" y="245" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F1E1" style="rounded=1;orthogonalLoop=1;strokeColor=#00B050;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F1200" target="F1202">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="290" y="205" />
+              <mxPoint x="290" y="170" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="F1E1L" value="ARP -&gt; fabric proxy-ARPs
+(.50 reserved on ens9 VNI)
+delivers to ens9" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F1E1" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F1S2" value="2" style="ellipse;whiteSpace=wrap;html=1;fillColor=#00B050;strokeColor=#00B050;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="325" y="280" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F1N2" value="&lt;b&gt;iptables mangle PREROUTING:&lt;/b&gt;
+-i ens9 -d .50 -j TEE --gw .253
+-i ens9 -d .50 -j DROP
+
+TEE copies to .253 via br0
+DROP discards original" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=4 4;fillColor=#FFFDE7;strokeColor=#00B050;fontSize=9;align=left;spacingLeft=6;spacingTop=3;verticalAlign=top;" parent="1" vertex="1">
+          <mxGeometry x="320" y="290" width="220" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="F1S3" value="3" style="ellipse;whiteSpace=wrap;html=1;fillColor=#00B050;strokeColor=#00B050;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="555" y="190" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F1E3" style="rounded=1;orthogonalLoop=1;strokeColor=#00B050;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F1202" target="F1300">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="600" y="205" />
+              <mxPoint x="740" y="205" />
+              <mxPoint x="840" y="205" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="F1E3L" value="br0 -&gt; vxlan0 -&gt; wg0
+-&gt; TGW -&gt; VMware" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F1E3" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F1S4" value="4" style="ellipse;whiteSpace=wrap;html=1;fillColor=#00B050;strokeColor=#00B050;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="1135" y="160" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F1E4" style="rounded=1;orthogonalLoop=1;strokeColor=#00B050;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F1300" target="F1301">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F1E4L" value="br0 -&gt; ens224
+-&gt; VM-A" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F1E4" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F1SUM" value="&lt;b&gt;Key:&lt;/b&gt; VPC fabric delivers to ens9 (reserved IP match). iptables TEE copies to VMware bridge (.253) via br0/tunnel. DROP prevents local acceptance." style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=4 4;fillColor=#FFFDE7;strokeColor=#00B050;fontSize=9;align=left;spacingLeft=6;spacingTop=3;verticalAlign=top;" parent="1" vertex="1">
+          <mxGeometry x="50" y="470" width="620" height="50" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="flow2-vmware-to-vpc" name="Flow 2: VMware VM → VPC">
+    <mxGraphModel dx="1426" dy="854" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="F2TITLE" value="&lt;b&gt;Flow 2: VMware VM -&amp;gt; VPC VSI (Proxy ARP + /32 routes)&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#0070C0;strokeColor=#0070C0;fontSize=14;fontColor=#FFFFFF;fontStyle=1;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="30" y="0" width="1380" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F2100" value="IBM Cloud VPC" style="shape=mxgraph.ibm2.group;ibmNoTitle=0;ibmBorderColor=#006699;ibmBGColor=#EBF5FB;fontStyle=1;fontSize=12;fontColor=#006699;strokeColor=#006699;strokeWidth=2;fillColor=#EBF5FB;verticalAlign=top;spacingTop=5;" parent="1" vertex="1">
+          <mxGeometry x="30" y="40" width="680" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="F2101" value="Subnet A  192.168.10.0/24" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=10;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="50" y="90" width="240" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="F2102" value="Subnet B  192.168.20.0/24" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;fontSize=10;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="310" y="90" width="380" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="F2103" value="VMware On-Premises" style="shape=mxgraph.ibm2.group;ibmNoTitle=0;ibmBorderColor=#5D7B8A;ibmBGColor=#F2F3F4;fontStyle=1;fontSize=12;fontColor=#5D7B8A;strokeColor=#5D7B8A;strokeWidth=2;fillColor=#F2F3F4;verticalAlign=top;spacingTop=5;" parent="1" vertex="1">
+          <mxGeometry x="870" y="40" width="540" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="F2104" value="NSX Overlay  192.168.10.0/24" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=10;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="890" y="90" width="500" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="F2200" value="&lt;b&gt;test-vsi-1&lt;/b&gt;
+.4" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="80" y="180" width="170" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F2201" value="&lt;b&gt;test-vsi-2&lt;/b&gt;
+.5" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="80" y="310" width="170" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F2202" value="&lt;b&gt;L2 VPN VSI&lt;/b&gt;
+
+ens9 (VNI, Subnet A)
+ens3 (Subnet B, .20.4)
+br0 = ens3 + vxlan0 (.254/24)
+wg0 (172.16.255.1)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=9;arcSize=8;align=left;spacingLeft=8;verticalAlign=top;spacingTop=6;" parent="1" vertex="1">
+          <mxGeometry x="330" y="140" width="200" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="F2300" value="&lt;b&gt;L2 VPN Host&lt;/b&gt;
+
+ens224 (workload)
+br0 = ens224 + vxlan0 (.253/24)
+wg0 (172.16.255.2)
+ens192 (VLAN 832)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f2f3f4;strokeColor=#5D7B8A;fontSize=9;arcSize=8;align=left;spacingLeft=8;verticalAlign=top;spacingTop=6;" parent="1" vertex="1">
+          <mxGeometry x="910" y="140" width="200" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="F2301" value="&lt;b&gt;VM-A&lt;/b&gt;
+.50" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1160" y="160" width="120" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F2302" value="&lt;b&gt;VM-B&lt;/b&gt;
+.60" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1160" y="280" width="120" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F2150" value="VPC Fabric (proxy ARP)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F5E9;strokeColor=#82b366;fontSize=8;fontStyle=2;arcSize=20;" parent="1" vertex="1">
+          <mxGeometry x="50" y="130" width="240" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="F2350" value="TGW" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=9;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="740" y="190" width="60" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F2400" value="VXLAN over WireGuard
+VNI 100, UDP 51820" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=8;fontColor=#666666;fontStyle=2;" parent="1" vertex="1">
+          <mxGeometry x="720" y="225" width="140" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F2T1" value="&lt;b&gt;T1&lt;/b&gt; .1 (GW)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#5C6BC0;fontSize=9;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1160" y="400" width="100" height="35" as="geometry" />
+        </mxCell>
+        <mxCell id="F2T0" value="&lt;b&gt;T0&lt;/b&gt; SNAT" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#5C6BC0;fontSize=9;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1000" y="400" width="90" height="35" as="geometry" />
+        </mxCell>
+        <mxCell id="F2T1T0" style="endArrow=block;endFill=1;strokeColor=#5C6BC0;strokeWidth=1;" parent="1" edge="1" source="F2T1" target="F2T0">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F2S1" value="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#0070C0;strokeColor=#0070C0;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="1135" y="225" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F2E1" style="rounded=1;orthogonalLoop=1;strokeColor=#0070C0;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F2301" target="F2300">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1090" y="185" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="F2E1L" value="ARP floods via NSX
+unknown unicast" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F2E1" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F2S2" value="2" style="ellipse;whiteSpace=wrap;html=1;fillColor=#0070C0;strokeColor=#0070C0;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="840" y="190" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F2E2" style="rounded=1;orthogonalLoop=1;strokeColor=#0070C0;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F2300" target="F2202">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="840" y="205" />
+              <mxPoint x="740" y="205" />
+              <mxPoint x="600" y="205" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="F2E2L" value="ens224 -&gt; br0 -&gt; vxlan0
+-&gt; WG -&gt; TGW -&gt; VPC br0" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F2E2" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F2S3" value="3" style="ellipse;whiteSpace=wrap;html=1;fillColor=#0070C0;strokeColor=#0070C0;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="325" y="280" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F2N3" value="&lt;b&gt;Proxy ARP on br0:&lt;/b&gt;
+ARP for .4 arrives on br0
+Route: .4/32 dev ens9 (diff iface)
+-&gt; br0 responds with its MAC" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=4 4;fillColor=#FFFDE7;strokeColor=#0070C0;fontSize=9;align=left;spacingLeft=6;spacingTop=3;verticalAlign=top;" parent="1" vertex="1">
+          <mxGeometry x="320" y="290" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="F2S4" value="4" style="ellipse;whiteSpace=wrap;html=1;fillColor=#0070C0;strokeColor=#0070C0;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="290" y="170" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F2E4" style="rounded=1;orthogonalLoop=1;strokeColor=#0070C0;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F2202" target="F2200">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="290" y="205" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="F2E4L" value=".4/32 dev ens9
+-&gt; VPC fabric
+-&gt; test-vsi-1" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F2E4" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F2SUM" value="&lt;b&gt;Key:&lt;/b&gt; /32 routes via ens9 enable proxy ARP (different interface condition) and route replies from br0 -&gt; ens9 -&gt; VPC fabric. NOT marked by fwmark 200 (source IS in 192.168.10.0/24)." style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=4 4;fillColor=#FFFDE7;strokeColor=#0070C0;fontSize=9;align=left;spacingLeft=6;spacingTop=3;verticalAlign=top;" parent="1" vertex="1">
+          <mxGeometry x="50" y="470" width="620" height="50" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="flow3-vpc-to-internet" name="Flow 3: VPC → Internet">
+    <mxGraphModel dx="1426" dy="854" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="F3TITLE" value="&lt;b&gt;Flow 3: VPC VSI -&amp;gt; Internet (via VMware T1/T0 SNAT)&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FF8C00;strokeColor=#FF8C00;fontSize=14;fontColor=#FFFFFF;fontStyle=1;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="30" y="0" width="1380" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F3100" value="IBM Cloud VPC" style="shape=mxgraph.ibm2.group;ibmNoTitle=0;ibmBorderColor=#006699;ibmBGColor=#EBF5FB;fontStyle=1;fontSize=12;fontColor=#006699;strokeColor=#006699;strokeWidth=2;fillColor=#EBF5FB;verticalAlign=top;spacingTop=5;" parent="1" vertex="1">
+          <mxGeometry x="30" y="40" width="680" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="F3101" value="Subnet A  192.168.10.0/24" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=10;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="50" y="90" width="240" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="F3102" value="Subnet B  192.168.20.0/24" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;fontSize=10;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="310" y="90" width="380" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="F3103" value="VMware On-Premises" style="shape=mxgraph.ibm2.group;ibmNoTitle=0;ibmBorderColor=#5D7B8A;ibmBGColor=#F2F3F4;fontStyle=1;fontSize=12;fontColor=#5D7B8A;strokeColor=#5D7B8A;strokeWidth=2;fillColor=#F2F3F4;verticalAlign=top;spacingTop=5;" parent="1" vertex="1">
+          <mxGeometry x="870" y="40" width="540" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="F3104" value="NSX Overlay  192.168.10.0/24" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=10;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="890" y="90" width="500" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="F3200" value="&lt;b&gt;test-vsi-1&lt;/b&gt;
+.4" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="80" y="180" width="170" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F3201" value="&lt;b&gt;test-vsi-2&lt;/b&gt;
+.5" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="80" y="310" width="170" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F3202" value="&lt;b&gt;L2 VPN VSI&lt;/b&gt;
+
+ens9 (VNI, Subnet A)
+ens3 (Subnet B, .20.4)
+br0 = ens3 + vxlan0 (.254/24)
+wg0 (172.16.255.1)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=9;arcSize=8;align=left;spacingLeft=8;verticalAlign=top;spacingTop=6;" parent="1" vertex="1">
+          <mxGeometry x="330" y="140" width="200" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="F3300" value="&lt;b&gt;L2 VPN Host&lt;/b&gt;
+
+ens224 (workload)
+br0 = ens224 + vxlan0 (.253/24)
+wg0 (172.16.255.2)
+ens192 (VLAN 832)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f2f3f4;strokeColor=#5D7B8A;fontSize=9;arcSize=8;align=left;spacingLeft=8;verticalAlign=top;spacingTop=6;" parent="1" vertex="1">
+          <mxGeometry x="910" y="140" width="200" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="F3301" value="&lt;b&gt;VM-A&lt;/b&gt;
+.50" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1160" y="160" width="120" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F3302" value="&lt;b&gt;VM-B&lt;/b&gt;
+.60" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1160" y="280" width="120" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F3150" value="VPC Fabric (proxy ARP)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F5E9;strokeColor=#82b366;fontSize=8;fontStyle=2;arcSize=20;" parent="1" vertex="1">
+          <mxGeometry x="50" y="130" width="240" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="F3350" value="TGW" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=9;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="740" y="190" width="60" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F3400" value="VXLAN over WireGuard
+VNI 100, UDP 51820" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=8;fontColor=#666666;fontStyle=2;" parent="1" vertex="1">
+          <mxGeometry x="720" y="225" width="140" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F3T1" value="&lt;b&gt;T1&lt;/b&gt; .1 (GW)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#5C6BC0;fontSize=9;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1160" y="400" width="100" height="35" as="geometry" />
+        </mxCell>
+        <mxCell id="F3T0" value="&lt;b&gt;T0&lt;/b&gt; SNAT" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#5C6BC0;fontSize=9;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1000" y="400" width="90" height="35" as="geometry" />
+        </mxCell>
+        <mxCell id="F3T1T0" style="endArrow=block;endFill=1;strokeColor=#5C6BC0;strokeWidth=1;" parent="1" edge="1" source="F3T1" target="F3T0">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F3INET" value="&lt;b&gt;Internet&lt;/b&gt;" style="ellipse;shape=cloud;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=10;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="870" y="480" width="120" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="F3S1" value="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FF8C00;strokeColor=#FF8C00;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="70" y="245" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F3E1" style="rounded=1;orthogonalLoop=1;strokeColor=#FF8C00;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F3200" target="F3202">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="290" y="205" />
+              <mxPoint x="290" y="170" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="F3E1L" value="Egress CR: 0.0.0.0/0
+-&gt; L2 VPN VSI (ens3)" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F3E1" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F3S2" value="2" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FF8C00;strokeColor=#FF8C00;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="555" y="190" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F3E2" style="rounded=1;orthogonalLoop=1;strokeColor=#FF8C00;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F3202" target="F3300">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="600" y="205" />
+              <mxPoint x="740" y="205" />
+              <mxPoint x="840" y="205" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="F3E2L" value="default via .253 dev br0
+-&gt; tunnel -&gt; VMware" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F3E2" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F3N2" value="ip route: default via 192.168.10.253 dev br0" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=4 4;fillColor=#FFFDE7;strokeColor=#FF8C00;fontSize=9;align=left;spacingLeft=6;spacingTop=3;verticalAlign=top;" parent="1" vertex="1">
+          <mxGeometry x="330" y="280" width="220" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F3S3" value="3" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FF8C00;strokeColor=#FF8C00;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="1135" y="290" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F3E3" style="rounded=1;orthogonalLoop=1;strokeColor=#FF8C00;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F3300" target="F3T1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1210" y="280" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="F3E3L" value="br0 -&gt; T1 (.1)" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F3E3" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F3S4" value="4" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FF8C00;strokeColor=#FF8C00;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="970" y="395" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F3E4" style="rounded=1;orthogonalLoop=1;strokeColor=#FF8C00;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F3T0" target="F3INET">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F3E4L" value="SNAT .10.X -&gt; 158.177.127.5
+-&gt; internet" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F3E4" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F3SUM" value="&lt;b&gt;Key:&lt;/b&gt; VMware T1 is default GW for all workloads. Internet traffic flows through tunnel to VMware T1/T0 for SNAT." style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=4 4;fillColor=#FFFDE7;strokeColor=#FF8C00;fontSize=9;align=left;spacingLeft=6;spacingTop=3;verticalAlign=top;" parent="1" vertex="1">
+          <mxGeometry x="50" y="550" width="500" height="40" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="flow4-internet-to-vpc" name="Flow 4: Internet → VPC">
+    <mxGraphModel dx="1426" dy="854" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="F4TITLE" value="&lt;b&gt;Flow 4: Internet -&amp;gt; VPC VSI (MARK 200 policy routing)&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FF8C00;strokeColor=#FF8C00;fontSize=14;fontColor=#FFFFFF;fontStyle=1;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="30" y="0" width="1380" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F4100" value="IBM Cloud VPC" style="shape=mxgraph.ibm2.group;ibmNoTitle=0;ibmBorderColor=#006699;ibmBGColor=#EBF5FB;fontStyle=1;fontSize=12;fontColor=#006699;strokeColor=#006699;strokeWidth=2;fillColor=#EBF5FB;verticalAlign=top;spacingTop=5;" parent="1" vertex="1">
+          <mxGeometry x="30" y="40" width="680" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="F4101" value="Subnet A  192.168.10.0/24" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=10;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="50" y="90" width="240" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="F4102" value="Subnet B  192.168.20.0/24" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;fontSize=10;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="310" y="90" width="380" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="F4103" value="VMware On-Premises" style="shape=mxgraph.ibm2.group;ibmNoTitle=0;ibmBorderColor=#5D7B8A;ibmBGColor=#F2F3F4;fontStyle=1;fontSize=12;fontColor=#5D7B8A;strokeColor=#5D7B8A;strokeWidth=2;fillColor=#F2F3F4;verticalAlign=top;spacingTop=5;" parent="1" vertex="1">
+          <mxGeometry x="870" y="40" width="540" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="F4104" value="NSX Overlay  192.168.10.0/24" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=10;verticalAlign=top;arcSize=5;" parent="1" vertex="1">
+          <mxGeometry x="890" y="90" width="500" height="500" as="geometry" />
+        </mxCell>
+        <mxCell id="F4200" value="&lt;b&gt;test-vsi-1&lt;/b&gt;
+.4" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="80" y="180" width="170" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F4201" value="&lt;b&gt;test-vsi-2&lt;/b&gt;
+.5" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="80" y="310" width="170" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F4202" value="&lt;b&gt;L2 VPN VSI&lt;/b&gt;
+
+ens9 (VNI, Subnet A)
+ens3 (Subnet B, .20.4)
+br0 = ens3 + vxlan0 (.254/24)
+wg0 (172.16.255.1)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=9;arcSize=8;align=left;spacingLeft=8;verticalAlign=top;spacingTop=6;" parent="1" vertex="1">
+          <mxGeometry x="330" y="140" width="200" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="F4300" value="&lt;b&gt;L2 VPN Host&lt;/b&gt;
+
+ens224 (workload)
+br0 = ens224 + vxlan0 (.253/24)
+wg0 (172.16.255.2)
+ens192 (VLAN 832)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f2f3f4;strokeColor=#5D7B8A;fontSize=9;arcSize=8;align=left;spacingLeft=8;verticalAlign=top;spacingTop=6;" parent="1" vertex="1">
+          <mxGeometry x="910" y="140" width="200" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="F4301" value="&lt;b&gt;VM-A&lt;/b&gt;
+.50" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1160" y="160" width="120" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F4302" value="&lt;b&gt;VM-B&lt;/b&gt;
+.60" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1160" y="280" width="120" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="F4150" value="VPC Fabric (proxy ARP)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F5E9;strokeColor=#82b366;fontSize=8;fontStyle=2;arcSize=20;" parent="1" vertex="1">
+          <mxGeometry x="50" y="130" width="240" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="F4350" value="TGW" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=9;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="740" y="190" width="60" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F4400" value="VXLAN over WireGuard
+VNI 100, UDP 51820" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=8;fontColor=#666666;fontStyle=2;" parent="1" vertex="1">
+          <mxGeometry x="720" y="225" width="140" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F4T1" value="&lt;b&gt;T1&lt;/b&gt; .1 (GW)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#5C6BC0;fontSize=9;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1160" y="400" width="100" height="35" as="geometry" />
+        </mxCell>
+        <mxCell id="F4T0" value="&lt;b&gt;T0&lt;/b&gt; SNAT" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8EAF6;strokeColor=#5C6BC0;fontSize=9;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="1000" y="400" width="90" height="35" as="geometry" />
+        </mxCell>
+        <mxCell id="F4T1T0" style="endArrow=block;endFill=1;strokeColor=#5C6BC0;strokeWidth=1;" parent="1" edge="1" source="F4T1" target="F4T0">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F4INET" value="&lt;b&gt;Internet&lt;/b&gt;" style="ellipse;shape=cloud;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=10;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry x="870" y="480" width="120" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="F4S1" value="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FF8C00;strokeColor=#FF8C00;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="970" y="395" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F4E1" style="rounded=1;orthogonalLoop=1;strokeColor=#FF8C00;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F4INET" target="F4T0">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F4E1L" value="reverse SNAT" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F4E1" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F4E1b" style="rounded=1;orthogonalLoop=1;strokeColor=#FF8C00;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F4T1" target="F4300">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1210" y="280" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="F4E1bL" value="T1 -&gt; br0" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F4E1b" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F4S2" value="2" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FF8C00;strokeColor=#FF8C00;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="840" y="150" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F4E2" style="rounded=1;orthogonalLoop=1;strokeColor=#FF8C00;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F4300" target="F4202">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="840" y="205" />
+              <mxPoint x="740" y="205" />
+              <mxPoint x="600" y="205" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="F4E2L" value="br0 -&gt; vxlan0 -&gt; WG
+-&gt; TGW -&gt; VPC br0" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F4E2" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F4S3" value="3" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FF8C00;strokeColor=#FF8C00;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="325" y="280" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F4N3" value="&lt;b&gt;iptables mangle PREROUTING:&lt;/b&gt;
+-i br0 ! -s .10.0/24 -d .10.0/24
+  -j MARK --set-mark 200
+
+src=1.1.1.1 NOT in .10.0/24 -&gt; MATCH" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=4 4;fillColor=#FFFDE7;strokeColor=#FF8C00;fontSize=9;align=left;spacingLeft=6;spacingTop=3;verticalAlign=top;" parent="1" vertex="1">
+          <mxGeometry x="320" y="290" width="220" height="85" as="geometry" />
+        </mxCell>
+        <mxCell id="F4S4" value="4" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FF8C00;strokeColor=#FF8C00;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="325" y="390" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F4N4" value="&lt;b&gt;Policy routing:&lt;/b&gt;
+fwmark 200 -&gt; table 200
+table 200: default via .20.1
+
+Exits via Subnet B GW (symmetric path)" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=4 4;fillColor=#FFFDE7;strokeColor=#FF8C00;fontSize=9;align=left;spacingLeft=6;spacingTop=3;verticalAlign=top;" parent="1" vertex="1">
+          <mxGeometry x="320" y="400" width="220" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="F4S5" value="5" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FF8C00;strokeColor=#FF8C00;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="70" y="245" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F4E5" style="rounded=1;orthogonalLoop=1;strokeColor=#FF8C00;strokeWidth=3;endArrow=block;endFill=1;" parent="1" edge="1" source="F4202" target="F4200">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="290" y="205" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="F4E5L" value="Subnet B GW -&gt;
+inter-subnet -&gt; .4" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F4E5" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F4SUM" value="&lt;b&gt;Key:&lt;/b&gt; fwmark 200 distinguishes internet replies (non-.10.0/24 src) from VM replies (.10.0/24 src). Internet replies exit via Subnet B for symmetric TCP path. VM replies use /32 -&gt; ens9." style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=4 4;fillColor=#FFFDE7;strokeColor=#FF8C00;fontSize=9;align=left;spacingLeft=6;spacingTop=3;verticalAlign=top;" parent="1" vertex="1">
+          <mxGeometry x="50" y="500" width="620" height="50" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="flow5-route-management" name="Flow 5: /32 Route Management">
+    <mxGraphModel dx="1426" dy="854" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="F5TITLE" value="&lt;b&gt;Flow 5: Route Daemon -- /32 Route Management&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#7030A0;strokeColor=#7030A0;fontSize=14;fontColor=#FFFFFF;fontStyle=1;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="30" y="0" width="1380" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F5HEAD" value="Route daemon polls VPC API every 60s, maintains /32 routes for each VPC VSI on Subnet A" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=11;fontColor=#666666;fontStyle=2;" parent="1" vertex="1">
+          <mxGeometry x="30" y="35" width="1000" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="F5S1" value="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#7030A0;strokeColor=#7030A0;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="50" y="80" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F5B1" value="&lt;b&gt;Poll VPC API&lt;/b&gt;
+GET /v1/instances
+filter by Subnet A" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E3F2FD;strokeColor=#1565C0;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;" parent="1" vertex="1">
+          <mxGeometry x="90" y="75" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="F5S2" value="2" style="ellipse;whiteSpace=wrap;html=1;fillColor=#7030A0;strokeColor=#7030A0;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="270" y="80" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F5B2" value="&lt;b&gt;Desired State&lt;/b&gt;
+Extract VSI primary IPs
+e.g. [.4, .5]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3E5F5;strokeColor=#7030A0;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;" parent="1" vertex="1">
+          <mxGeometry x="310" y="75" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="F5S3" value="3" style="ellipse;whiteSpace=wrap;html=1;fillColor=#7030A0;strokeColor=#7030A0;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="490" y="80" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F5B3" value="&lt;b&gt;Current State&lt;/b&gt;
+ip route show
+grep /32 dev ens9" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3E5F5;strokeColor=#7030A0;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;" parent="1" vertex="1">
+          <mxGeometry x="530" y="75" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="F5S4a" value="4a" style="ellipse;whiteSpace=wrap;html=1;fillColor=#2E7D32;strokeColor=#2E7D32;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="730" y="70" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F5B4a" value="&lt;b&gt;Add Missing&lt;/b&gt;
+ip route replace
+  .X/32 dev ens9" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F5E9;strokeColor=#2E7D32;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;" parent="1" vertex="1">
+          <mxGeometry x="770" y="65" width="155" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="F5S4b" value="4b" style="ellipse;whiteSpace=wrap;html=1;fillColor=#C62828;strokeColor=#C62828;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="730" y="135" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F5B4b" value="&lt;b&gt;Remove Stale&lt;/b&gt;
+ip route del
+  .X/32 dev ens9" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFEBEE;strokeColor=#C62828;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;" parent="1" vertex="1">
+          <mxGeometry x="770" y="130" width="155" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="F5A12" style="rounded=1;strokeColor=#7030A0;strokeWidth=2;endArrow=block;endFill=1;" parent="1" edge="1" source="F5B1" target="F5B2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F5A23" style="rounded=1;strokeColor=#7030A0;strokeWidth=2;endArrow=block;endFill=1;" parent="1" edge="1" source="F5B2" target="F5B3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F5A3a" style="rounded=1;strokeColor=#2E7D32;strokeWidth=2;endArrow=block;endFill=1;" parent="1" edge="1" source="F5B3" target="F5B4a">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F5A3aL" value="desired - current" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F5A3a" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F5A3b" style="rounded=1;strokeColor=#C62828;strokeWidth=2;endArrow=block;endFill=1;" parent="1" edge="1" source="F5B3" target="F5B4b">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F5A3bL" value="current - desired" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=8;fontColor=#333333;" parent="F5A3b" vertex="1" connectable="0">
+          <mxGeometry relative="1" as="geometry"><mxPoint as="offset" /></mxGeometry>
+        </mxCell>
+        <mxCell id="F5RT" value="&lt;b&gt;Routing Table (L2 VPN VSI)&lt;/b&gt;
+
+.4/32 dev ens9         &lt;- route daemon
+.5/32 dev ens9         &lt;- route daemon
+.10.0/24 dev br0       &lt;- bridge setup
+default via .253 dev br0   &lt;- bridge setup
+default via .20.1 table 200 &lt;- policy routing" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F5F5F5;strokeColor=#333333;fontSize=9;align=left;spacingLeft=8;verticalAlign=top;spacingTop=6;fontFamily=Courier New;" parent="1" vertex="1">
+          <mxGeometry x="50" y="220" width="360" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="F5EFF" value="&lt;b&gt;Why /32 Routes Matter&lt;/b&gt;
+
+1. &lt;b&gt;Proxy ARP:&lt;/b&gt; route to .4 via ens9, ARP arrives on br0
+   -&gt; different interface -&gt; proxy ARP responds
+
+2. &lt;b&gt;Reply routing:&lt;/b&gt; .4/32 dev ens9 is more specific than
+   .10.0/24 dev br0 -&gt; replies go br0 -&gt; ens9 -&gt; VPC fabric" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#E65100;fontSize=9;align=left;spacingLeft=8;verticalAlign=top;spacingTop=6;" parent="1" vertex="1">
+          <mxGeometry x="450" y="220" width="360" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="F5AUTH" value="Auth: VPC metadata service (trusted profile, no API key)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=8;fontColor=#999999;fontStyle=2;" parent="1" vertex="1">
+          <mxGeometry x="50" y="360" width="400" height="20" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="flow6-vni-management" name="Flow 6: VNI IP Management">
+    <mxGraphModel dx="1426" dy="854" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="F6TITLE" value="&lt;b&gt;Flow 6: Route Daemon -- VNI IP Auto-Management&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#7030A0;strokeColor=#7030A0;fontSize=14;fontColor=#FFFFFF;fontStyle=1;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="30" y="0" width="1380" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F6HEAD" value="Discovers VMware VM IPs from br0 neighbor table, reserves on VNI, adds TEE+DROP rules" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=11;fontColor=#666666;fontStyle=2;" parent="1" vertex="1">
+          <mxGeometry x="30" y="35" width="1000" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="F6TA" value="&lt;b&gt;New VM Discovered&lt;/b&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=top;fontSize=12;fontStyle=1;fontColor=#2E7D32;" parent="1" vertex="1">
+          <mxGeometry x="40" y="70" width="200" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="F6S1" value="1" style="ellipse;whiteSpace=wrap;html=1;fillColor=#2E7D32;strokeColor=#2E7D32;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="50" y="100" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F6D1" value="&lt;b&gt;Discover&lt;/b&gt;
+ip neigh show dev br0
+Filter: REACHABLE/STALE
+Exclude: .1, .253, .254, VSI IPs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F5E9;strokeColor=#2E7D32;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;" parent="1" vertex="1">
+          <mxGeometry x="90" y="95" width="200" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="F6S2" value="2" style="ellipse;whiteSpace=wrap;html=1;fillColor=#1565C0;strokeColor=#1565C0;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="310" y="100" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F6D2" value="&lt;b&gt;Reserve IP&lt;/b&gt;
+POST /subnets/{id}/reserved_ips
+name: l2ext-auto-50
+address: .50" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E3F2FD;strokeColor=#1565C0;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;" parent="1" vertex="1">
+          <mxGeometry x="350" y="95" width="195" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="F6S3" value="3" style="ellipse;whiteSpace=wrap;html=1;fillColor=#1565C0;strokeColor=#1565C0;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="565" y="100" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F6D3" value="&lt;b&gt;Bind to VNI&lt;/b&gt;
+PUT /virtual_network_interfaces
+  /{vni_id}/ips/{rip_id}
+Fabric now proxy-ARPs for .50" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E3F2FD;strokeColor=#1565C0;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;" parent="1" vertex="1">
+          <mxGeometry x="605" y="95" width="210" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="F6S4" value="4" style="ellipse;whiteSpace=wrap;html=1;fillColor=#2E7D32;strokeColor=#2E7D32;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="835" y="100" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F6D4" value="&lt;b&gt;Add TEE+DROP&lt;/b&gt;
+-i ens9 -d .50 -j TEE --gw .253
+-i ens9 -d .50 -j DROP" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F5E9;strokeColor=#2E7D32;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;" parent="1" vertex="1">
+          <mxGeometry x="875" y="95" width="195" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="F6A12" style="rounded=1;strokeColor=#2E7D32;strokeWidth=2;endArrow=block;endFill=1;" parent="1" edge="1" source="F6D1" target="F6D2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F6A23" style="rounded=1;strokeColor=#2E7D32;strokeWidth=2;endArrow=block;endFill=1;" parent="1" edge="1" source="F6D2" target="F6D3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F6A34" style="rounded=1;strokeColor=#2E7D32;strokeWidth=2;endArrow=block;endFill=1;" parent="1" edge="1" source="F6D3" target="F6D4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F6TB" value="&lt;b&gt;VM Disappears&lt;/b&gt;" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=top;fontSize=12;fontStyle=1;fontColor=#C62828;" parent="1" vertex="1">
+          <mxGeometry x="40" y="210" width="200" height="20" as="geometry" />
+        </mxCell>
+        <mxCell id="F6S5" value="5" style="ellipse;whiteSpace=wrap;html=1;fillColor=#C62828;strokeColor=#C62828;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="50" y="240" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F6C1" value="&lt;b&gt;Stale Detection&lt;/b&gt;
+IP absent from br0 neighbors
+Counter increments each 60s cycle" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFEBEE;strokeColor=#C62828;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;" parent="1" vertex="1">
+          <mxGeometry x="90" y="235" width="200" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="F6CTR" value="1/5 -&gt; 2/5 -&gt; 3/5 -&gt; 4/5 -&gt; 5/5 -&gt; CLEANUP" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#E65100;fontSize=9;fontFamily=Courier New;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="310" y="240" width="300" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F6S6" value="6" style="ellipse;whiteSpace=wrap;html=1;fillColor=#C62828;strokeColor=#C62828;fontSize=13;fontStyle=1;fontColor=#FFFFFF;" parent="1" vertex="1">
+          <mxGeometry x="630" y="240" width="28" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="F6C2" value="&lt;b&gt;Cleanup&lt;/b&gt;
+1. Remove TEE+DROP rules
+2. Unbind from VNI
+3. Delete reserved IP
+4. Update state file" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFEBEE;strokeColor=#C62828;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;" parent="1" vertex="1">
+          <mxGeometry x="670" y="230" width="180" height="85" as="geometry" />
+        </mxCell>
+        <mxCell id="F6AC12" style="rounded=1;strokeColor=#C62828;strokeWidth=2;endArrow=block;endFill=1;" parent="1" edge="1" source="F6C1" target="F6CTR">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F6AC23" style="rounded=1;strokeColor=#C62828;strokeWidth=2;endArrow=block;endFill=1;" parent="1" edge="1" source="F6CTR" target="F6C2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F6N1" value="State file: /var/lib/l2ext/vmware-ips.state (atomic write, read at boot)
+VNI limit: 8 IPs/VNI (1 primary + 7 secondary) -- scale with additional VNIs
+Grace period: 5 cycles (5 min) prevents flapping during brief network interruptions" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=top;whiteSpace=wrap;fontSize=9;fontColor=#666666;" parent="1" vertex="1">
+          <mxGeometry x="50" y="340" width="800" height="50" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="flow7-vm-migration" name="Flow 7: VM Migration">
+    <mxGraphModel dx="1426" dy="854" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1654" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="F7TITLE" value="&lt;b&gt;Flow 7: VM Migration (VMware -&amp;gt; VPC)&lt;/b&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#b85450;strokeColor=#b85450;fontSize=14;fontColor=#FFFFFF;fontStyle=1;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="30" y="0" width="1380" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="F7HEAD" value="Migration of VM-A (.50) from VMware to native VPC VSI -- route daemon handles network transition automatically" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=11;fontColor=#666666;fontStyle=2;" parent="1" vertex="1">
+          <mxGeometry x="30" y="35" width="1200" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="F7BEF" value="&lt;b&gt;Before&lt;/b&gt;
+VM-A active on VMware" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F5E9;strokeColor=#2E7D32;fontSize=10;verticalAlign=top;spacingTop=4;arcSize=8;fontStyle=0;" parent="1" vertex="1">
+          <mxGeometry x="40" y="75" width="210" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="F7BEFD" value="VNI reservation for .50
+TEE+DROP rules active
+br0 neighbor: .50 REACHABLE" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#2E7D32;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="40" y="140" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="F7DET1" value="&lt;b&gt;Phase 1: Power Off&lt;/b&gt;
+VM-A shut down" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF3E0;strokeColor=#E65100;fontSize=10;verticalAlign=top;spacingTop=4;arcSize=8;fontStyle=0;" parent="1" vertex="1">
+          <mxGeometry x="270" y="75" width="210" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="F7DET1D" value="MAC ages out of FDB
+Neighbor: REACHABLE -&gt; FAILED
+Stale counter starts" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#E65100;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="270" y="140" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="F7DET2" value="&lt;b&gt;Phase 2: Cleanup&lt;/b&gt;
+~5 min (5 stale cycles)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFEBEE;strokeColor=#C62828;fontSize=10;verticalAlign=top;spacingTop=4;arcSize=8;fontStyle=0;" parent="1" vertex="1">
+          <mxGeometry x="500" y="75" width="210" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="F7DET2D" value="Remove TEE+DROP for .50
+Unbind .50 from VNI
+Delete reserved IP
+Traffic to .50 black-holed" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#C62828;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="500" y="140" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="F7DET3" value="&lt;b&gt;Phase 3: Provision VSI&lt;/b&gt;
+New VSI on Subnet A" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E3F2FD;strokeColor=#1565C0;fontSize=10;verticalAlign=top;spacingTop=4;arcSize=8;fontStyle=0;" parent="1" vertex="1">
+          <mxGeometry x="730" y="75" width="210" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="F7DET3D" value="VPC assigns .50 to native VNI
+Fabric auto proxy-ARPs for .50
+No tunnel needed" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#1565C0;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="730" y="140" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="F7DET4" value="&lt;b&gt;Phase 4: Route Daemon&lt;/b&gt;
+Detects new VSI (~60s)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F3E5F5;strokeColor=#7030A0;fontSize=10;verticalAlign=top;spacingTop=4;arcSize=8;fontStyle=0;" parent="1" vertex="1">
+          <mxGeometry x="960" y="75" width="210" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="F7DET4D" value="ip route replace
+  .50/32 dev ens9
+Enables proxy ARP + return routing
+No TEE+DROP needed" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#7030A0;fontSize=9;align=left;spacingLeft=6;verticalAlign=top;spacingTop=4;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="960" y="140" width="210" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="F7A0" style="rounded=1;strokeColor=#b85450;strokeWidth=2;endArrow=block;endFill=1;" parent="1" edge="1" source="F7BEF" target="F7DET1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F7A1" style="rounded=1;strokeColor=#b85450;strokeWidth=2;endArrow=block;endFill=1;" parent="1" edge="1" source="F7DET1" target="F7DET2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F7A2" style="rounded=1;strokeColor=#b85450;strokeWidth=2;endArrow=block;endFill=1;" parent="1" edge="1" source="F7DET2" target="F7DET3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F7A3" style="rounded=1;strokeColor=#b85450;strokeWidth=2;endArrow=block;endFill=1;" parent="1" edge="1" source="F7DET3" target="F7DET4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="F7AFT" value="&lt;b&gt;After: Native VPC Traffic&lt;/b&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#E8F5E9;strokeColor=#2E7D32;fontSize=10;verticalAlign=top;spacingTop=4;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="40" y="250" width="1130" height="35" as="geometry" />
+        </mxCell>
+        <mxCell id="F7AFTD" value="test-vsi-1 -&gt; VPC fabric -&gt; native VSI (.50)   |   No tunnel, no TEE+DROP   |   Latency: &lt;0.5ms (was ~2-5ms via tunnel)" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=10;fontColor=#333333;" parent="1" vertex="1">
+          <mxGeometry x="40" y="290" width="1130" height="25" as="geometry" />
+        </mxCell>
+        <mxCell id="F7NOTE" value="Wait for Phase 2 cleanup before provisioning VPC VSI (VNI reservation must be released first). Or manually remove via API. Other VMware VMs can still reach the migrated VSI via tunnel + proxy ARP." style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=top;whiteSpace=wrap;fontSize=9;fontColor=#999999;fontStyle=2;" parent="1" vertex="1">
+          <mxGeometry x="40" y="325" width="1000" height="30" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
 </mxfile>

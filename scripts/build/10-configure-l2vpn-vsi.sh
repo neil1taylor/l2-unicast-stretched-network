@@ -7,8 +7,8 @@
 #   vxlan0 (172.16.255.1→.2) ────┘
 #     └── over wg0 (L2VPN_PRIVATE_IP → VMWARE_L2VPN_HOST_IP, encrypted UDP via TGW/classic)
 #
-# The VXLAN runs inside the WireGuard tunnel so the VPC fabric
-# cannot inspect the inner L2 frames. MAC learning is automatic.
+# The VXLAN runs inside the WireGuard tunnel so the VPC fabric's
+# source validation and unknown unicast rules don't apply to bridged frames.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../../lib/common.sh"
@@ -181,7 +181,7 @@ BRIDGE_IP=${L2VPN_PRIVATE_IP}/24
 BRIDGE_OVERLAY_IP=192.168.10.254/24
 GATEWAY=${GATEWAY}
 VMWARE_BRIDGE_IP=192.168.10.253
-TEE_DEST_IPS="${VMWARE_VM_A_IP} ${VMWARE_VM_B_IP} 192.168.10.253"
+TEE_DEST_IPS="192.168.10.253"
 CONF
 "
 
@@ -268,16 +268,30 @@ iptables -t mangle -C PREROUTING -i br0 ! -s 192.168.10.0/24 -d 192.168.10.0/24 
 # VPC fabric delivers packets for reserved VMware IPs to the Subnet A NIC (ens9).
 # TEE copies each packet to the VMware bridge via br0/vxlan0, then DROP discards
 # the local copy so the kernel never accepts it.
-if [[ -n \"\$SUBNET_A_IFACE\" && -n \"\$TEE_DEST_IPS\" ]]; then
+# Static IPs (bridge gateway .253) come from TEE_DEST_IPS.
+# Auto-managed VM IPs come from the daemon state file.
+if [[ -n \"\$SUBNET_A_IFACE\" ]]; then
   # Pre-populate ARP for VMware bridge
   ping -c1 -W3 \$VMWARE_BRIDGE_IP >/dev/null 2>&1 || true
 
+  # Static infrastructure IPs
   for dst_ip in \$TEE_DEST_IPS; do
     iptables -t mangle -C PREROUTING -i \$SUBNET_A_IFACE -d \$dst_ip -j TEE --gateway \$VMWARE_BRIDGE_IP 2>/dev/null || \
       iptables -t mangle -A PREROUTING -i \$SUBNET_A_IFACE -d \$dst_ip -j TEE --gateway \$VMWARE_BRIDGE_IP
     iptables -t mangle -C PREROUTING -i \$SUBNET_A_IFACE -d \$dst_ip -j DROP 2>/dev/null || \
       iptables -t mangle -A PREROUTING -i \$SUBNET_A_IFACE -d \$dst_ip -j DROP
   done
+
+  # Auto-managed VMware VM IPs (discovered by route daemon, persisted for boot)
+  if [[ -f /var/lib/l2ext/vmware-ips.state ]]; then
+    while IFS= read -r auto_ip; do
+      [[ -z \"\$auto_ip\" ]] && continue
+      iptables -t mangle -C PREROUTING -i \$SUBNET_A_IFACE -d \$auto_ip -j TEE --gateway \$VMWARE_BRIDGE_IP 2>/dev/null || \
+        iptables -t mangle -A PREROUTING -i \$SUBNET_A_IFACE -d \$auto_ip -j TEE --gateway \$VMWARE_BRIDGE_IP
+      iptables -t mangle -C PREROUTING -i \$SUBNET_A_IFACE -d \$auto_ip -j DROP 2>/dev/null || \
+        iptables -t mangle -A PREROUTING -i \$SUBNET_A_IFACE -d \$auto_ip -j DROP
+    done < /var/lib/l2ext/vmware-ips.state
+  fi
 fi
 
 echo \"L2 extension bridge setup complete at \$(date)\"
@@ -315,12 +329,20 @@ fi
 
 # Write daemon config
 run_on_vsi "$L2VPN_PRIVATE_IP" "
+  mkdir -p /var/lib/l2ext
   cat > /etc/l2vpn-route-daemon.conf <<CONF
 SUBNET_A_ID=${SUBNET_A_ID}
 SUBNET_A_IFACE=${SECONDARY_IFACE}
 REGION=${REGION}
 POLL_INTERVAL=60
 TRUSTED_PROFILE_ID=${TRUSTED_PROFILE_ID}
+SECONDARY_VNI_ID=${SECONDARY_VNI_ID}
+VMWARE_BRIDGE_IP=192.168.10.253
+BRIDGE_OVERLAY_IP=192.168.10.254
+BRIDGE_IFACE=br0
+MAX_VNI_SECONDARY_IPS=7
+STATIC_RESERVED_IPS=\"192.168.10.253 192.168.10.254\"
+STALE_CYCLES_BEFORE_CLEANUP=5
 CONF
 "
 
@@ -349,13 +371,12 @@ else
   log_warn "Route daemon status: ${DAEMON_STATUS} — check journalctl -u l2vpn-route-daemon"
 fi
 
-# ── Step 4: TEE+DROP for same-subnet forwarding ──
-# VPC fabric delivers packets for reserved IPs (.50, .60, .253) to ens9.
-# iptables TEE copies each packet to the VMware bridge (192.168.10.253) via br0,
-# then DROP discards the local copy so the kernel never accepts it.
-# This bypasses the kernel's local delivery vs forwarding conflict.
+# ── Step 4: TEE+DROP for static infrastructure IPs ──
+# The bridge gateway (.253) needs TEE+DROP at boot. VMware VM IPs (.50, .60, etc.)
+# are auto-managed by the route daemon which discovers them from the bridge
+# neighbor table and creates VNI reservations + TEE+DROP rules dynamically.
 
-log_info "Configuring TEE+DROP iptables rules"
+log_info "Configuring TEE+DROP iptables rules for bridge gateway"
 
 # Detect secondary interface name (Subnet A NIC)
 SECONDARY_IFACE=$(run_on_vsi "$L2VPN_PRIVATE_IP" "ip -o link show | awk -F': ' '/^[0-9]+: e/{print \$2}' | grep -v '${VSI_IFACE}' | head -1")
@@ -365,14 +386,24 @@ run_on_vsi "$L2VPN_PRIVATE_IP" "
   # Pre-populate ARP for VMware bridge so TEE knows the MAC
   ping -c1 -W3 192.168.10.253 >/dev/null 2>&1 || true
 
-  # Flush existing TEE+DROP rules
+  # Flush existing TEE+DROP rules and rebuild
   iptables -t mangle -F PREROUTING 2>/dev/null || true
 
-  # TEE+DROP for each VMware IP reserved on the VNI
-  for dst_ip in ${VMWARE_VM_A_IP} ${VMWARE_VM_B_IP} 192.168.10.253; do
-    iptables -t mangle -A PREROUTING -i ${SECONDARY_IFACE} -d \${dst_ip} -j TEE --gateway 192.168.10.253
-    iptables -t mangle -A PREROUTING -i ${SECONDARY_IFACE} -d \${dst_ip} -j DROP
-  done
+  # Restore policy routing mark rule (destroyed by flush above)
+  iptables -t mangle -A PREROUTING -i br0 ! -s 192.168.10.0/24 -d 192.168.10.0/24 -j MARK --set-mark 200
+
+  # TEE+DROP for bridge gateway only — VM IPs handled by route daemon
+  iptables -t mangle -A PREROUTING -i ${SECONDARY_IFACE} -d 192.168.10.253 -j TEE --gateway 192.168.10.253
+  iptables -t mangle -A PREROUTING -i ${SECONDARY_IFACE} -d 192.168.10.253 -j DROP
+
+  # Restore auto-managed VM IP rules from daemon state file
+  if [[ -f /var/lib/l2ext/vmware-ips.state ]]; then
+    while IFS= read -r auto_ip; do
+      [[ -z \"\$auto_ip\" ]] && continue
+      iptables -t mangle -A PREROUTING -i ${SECONDARY_IFACE} -d \${auto_ip} -j TEE --gateway 192.168.10.253
+      iptables -t mangle -A PREROUTING -i ${SECONDARY_IFACE} -d \${auto_ip} -j DROP
+    done < /var/lib/l2ext/vmware-ips.state
+  fi
 
   # Disable ICMP redirects (causes first-packet loss on bridged paths)
   sysctl -w net.ipv4.conf.all.send_redirects=0 >/dev/null
