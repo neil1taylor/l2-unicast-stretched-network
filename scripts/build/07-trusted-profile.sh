@@ -80,20 +80,34 @@ else
   log_pass "Compute resource link created: $link_id"
 fi
 
-# ── Step 4: Attach IAM policy — Viewer on VPC service ──
+# ── Step 4: Attach IAM policy — Editor on VPC service ──
 existing_policies=$(ibmcloud iam trusted-profile-policies "$TRUSTED_PROFILE_ID" --output json 2>/dev/null | \
   jq -r "[.[] | select(.resources[0].attributes[] | select(.name==\"serviceName\" and .value==\"is\"))] | length")
 
 if [[ "$existing_policies" -gt 0 ]]; then
-  log_info "VPC Viewer policy already exists on profile"
+  log_info "VPC policy already exists on profile"
 else
-  log_info "Attaching Viewer policy for VPC service"
+  log_info "Attaching VPC Editor policy (daemon needs VNI create/attach, reserved IP manage)"
   ibmcloud iam trusted-profile-policy-create "$TRUSTED_PROFILE_ID" \
-    --service-name is --roles Viewer --output json >/dev/null
-  log_pass "Viewer policy attached"
+    --service-name is --roles Editor --output json >/dev/null
+  log_pass "VPC Editor policy attached"
+fi
+
+# Resource Controller Viewer — required so the daemon can reference resource groups
+# when creating VNIs via the VPC API
+existing_rc_policies=$(ibmcloud iam trusted-profile-policies "$TRUSTED_PROFILE_ID" --output json 2>/dev/null | \
+  jq -r "[.[] | select(.resources[0].attributes[] | select(.name==\"serviceName\" and .value==\"resource-controller\"))] | length")
+
+if [[ "$existing_rc_policies" -gt 0 ]]; then
+  log_info "Resource Controller Viewer policy already exists on profile"
+else
+  log_info "Attaching Resource Controller Viewer policy"
+  ibmcloud iam trusted-profile-policy-create "$TRUSTED_PROFILE_ID" \
+    --service-name resource-controller --roles Viewer --output json >/dev/null
+  log_pass "Resource Controller Viewer policy attached"
 fi
 
 log_info "Trusted profile setup complete"
 log_info "  Profile: ${PROFILE_NAME} (${TRUSTED_PROFILE_ID})"
 log_info "  VSI: ${L2VPN_VSI_ID}"
-log_info "  Policy: Viewer on VPC (is)"
+log_info "  Policies: VPC Editor, Resource Controller Viewer"

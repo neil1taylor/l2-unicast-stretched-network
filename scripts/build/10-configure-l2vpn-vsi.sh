@@ -16,7 +16,7 @@ source "${SCRIPT_DIR}/../../lib/ibmcloud.sh"
 source "${SCRIPT_DIR}/../../lib/ssh.sh"
 init
 
-require_state L2VPN_VSI_ID L2VPN_PRIVATE_IP SECONDARY_VNI_ID
+require_state L2VPN_VSI_ID L2VPN_PRIVATE_IP SECONDARY_VNI_ID VPC_ID SG_ID
 if [[ -z "${VMWARE_L2VPN_HOST_IP:-}" ]]; then
   log_error "VMWARE_L2VPN_HOST_IP not set in scripts/build/00-vpc.conf"
   exit 1
@@ -246,13 +246,19 @@ sysctl -w net.ipv4.conf.br0.send_redirects=0
 # respond on br0 with the bridge MAC, enabling the return path.
 sysctl -w net.ipv4.conf.br0.proxy_arp=1
 
-# Remove the kernel's auto-created /24 route on the Subnet A interface.
+# Remove the kernel's auto-created /24 route on ALL Subnet A interfaces.
 # Without this, the ens9 route takes priority over br0 for 192.168.10.0/24
 # and TEE'd packets loop back through VPC instead of reaching VMware.
-SUBNET_A_IFACE=\$(ip -o link show | awk -F': ' '/^[0-9]+: e/{print \$2}' | grep -v \"\$IFACE\" | head -1)
-if [[ -n \"\$SUBNET_A_IFACE\" ]]; then
-  ip route del 192.168.10.0/24 dev \$SUBNET_A_IFACE 2>/dev/null || true
-fi
+# With multi-VNI, there may be multiple Subnet A interfaces (ens9, ens10, ...).
+SUBNET_A_IFACE=\"\"
+for sa_iface in \$(ip -o link show | awk -F': ' '/^[0-9]+: ens/{print \$2}' | grep -v \"\$IFACE\"); do
+  ip route del 192.168.10.0/24 dev \$sa_iface 2>/dev/null || true
+  ip link set \$sa_iface up 2>/dev/null || true
+  # First Subnet A interface is the primary (used for /32 routes and static TEE+DROP)
+  if [[ -z \"\$SUBNET_A_IFACE\" ]]; then
+    SUBNET_A_IFACE=\"\$sa_iface\"
+  fi
+done
 
 # ── Policy routing for internet replies ──
 # Internet replies (src not in 192.168.10.0/24) arriving on br0 via the tunnel
@@ -282,14 +288,17 @@ if [[ -n \"\$SUBNET_A_IFACE\" ]]; then
       iptables -t mangle -A PREROUTING -i \$SUBNET_A_IFACE -d \$dst_ip -j DROP
   done
 
-  # Auto-managed VMware VM IPs (discovered by route daemon, persisted for boot)
+  # Auto-managed VMware VM IPs (discovered by route daemon, persisted for boot).
+  # State format: IP:VNI_ID:IFACE (multi-VNI) or plain IP (legacy, uses first iface).
   if [[ -f /var/lib/l2ext/vmware-ips.state ]]; then
-    while IFS= read -r auto_ip; do
+    while IFS=: read -r auto_ip auto_vni auto_iface; do
       [[ -z \"\$auto_ip\" ]] && continue
-      iptables -t mangle -C PREROUTING -i \$SUBNET_A_IFACE -d \$auto_ip -j TEE --gateway \$VMWARE_BRIDGE_IP 2>/dev/null || \
-        iptables -t mangle -A PREROUTING -i \$SUBNET_A_IFACE -d \$auto_ip -j TEE --gateway \$VMWARE_BRIDGE_IP
-      iptables -t mangle -C PREROUTING -i \$SUBNET_A_IFACE -d \$auto_ip -j DROP 2>/dev/null || \
-        iptables -t mangle -A PREROUTING -i \$SUBNET_A_IFACE -d \$auto_ip -j DROP
+      # Backward-compatible: if no iface field, use primary Subnet A interface
+      [[ -z \"\$auto_iface\" ]] && auto_iface=\"\$SUBNET_A_IFACE\"
+      iptables -t mangle -C PREROUTING -i \$auto_iface -d \$auto_ip -j TEE --gateway \$VMWARE_BRIDGE_IP 2>/dev/null || \
+        iptables -t mangle -A PREROUTING -i \$auto_iface -d \$auto_ip -j TEE --gateway \$VMWARE_BRIDGE_IP
+      iptables -t mangle -C PREROUTING -i \$auto_iface -d \$auto_ip -j DROP 2>/dev/null || \
+        iptables -t mangle -A PREROUTING -i \$auto_iface -d \$auto_ip -j DROP
     done < /var/lib/l2ext/vmware-ips.state
   fi
 fi
@@ -319,8 +328,12 @@ log_info "Cloud-init network config disabled"
 # /32 routes are more specific than the /24 dev br0, so they win for VPC IPs.
 # VMware IPs (not in the /32 list) still use the /24 dev br0 → ARP via vxlan0.
 
-log_info "Deploying /32 route reconciliation daemon"
+log_info "Deploying route and VMware IP reconciliation daemon"
 GATEWAY=$(echo "${L2VPN_PRIVATE_IP}" | sed 's/\.[0-9]*$/.1/')
+
+# Resolve resource group ID from VPC (needed for daemon VNI creation)
+RESOURCE_GROUP_ID=$(vpc_api GET "/v1/vpcs/${VPC_ID}" | jq -r '.resource_group.id')
+log_info "Resource group: ${RESOURCE_GROUP_ID}"
 
 if [[ -z "${TRUSTED_PROFILE_ID:-}" ]]; then
   log_error "TRUSTED_PROFILE_ID not set — run scripts/build/07-trusted-profile.sh first"
@@ -343,6 +356,9 @@ BRIDGE_IFACE=br0
 MAX_VNI_SECONDARY_IPS=7
 STATIC_RESERVED_IPS=\"192.168.10.253 192.168.10.254\"
 STALE_CYCLES_BEFORE_CLEANUP=5
+SG_ID=${SG_ID}
+RESOURCE_GROUP_ID=${RESOURCE_GROUP_ID}
+MAX_SUBNET_A_VNIS=4
 CONF
 "
 
@@ -396,12 +412,13 @@ run_on_vsi "$L2VPN_PRIVATE_IP" "
   iptables -t mangle -A PREROUTING -i ${SECONDARY_IFACE} -d 192.168.10.253 -j TEE --gateway 192.168.10.253
   iptables -t mangle -A PREROUTING -i ${SECONDARY_IFACE} -d 192.168.10.253 -j DROP
 
-  # Restore auto-managed VM IP rules from daemon state file
+  # Restore auto-managed VM IP rules from daemon state file (IP:VNI_ID:IFACE format)
   if [[ -f /var/lib/l2ext/vmware-ips.state ]]; then
-    while IFS= read -r auto_ip; do
+    while IFS=: read -r auto_ip auto_vni auto_iface; do
       [[ -z \"\$auto_ip\" ]] && continue
-      iptables -t mangle -A PREROUTING -i ${SECONDARY_IFACE} -d \${auto_ip} -j TEE --gateway 192.168.10.253
-      iptables -t mangle -A PREROUTING -i ${SECONDARY_IFACE} -d \${auto_ip} -j DROP
+      [[ -z \"\$auto_iface\" ]] && auto_iface=\"${SECONDARY_IFACE}\"
+      iptables -t mangle -A PREROUTING -i \${auto_iface} -d \${auto_ip} -j TEE --gateway 192.168.10.253
+      iptables -t mangle -A PREROUTING -i \${auto_iface} -d \${auto_ip} -j DROP
     done < /var/lib/l2ext/vmware-ips.state
   fi
 

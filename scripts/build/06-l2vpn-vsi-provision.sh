@@ -36,7 +36,7 @@ ic_enable_ip_spoofing "$L2VPN_VSI_ID" "$L2VPN_NIC_ID"
 # the fabric proxy-ARPs and delivers to ens9. iptables TEE+DROP then copies
 # the packet to VMware via the bridge before the kernel accepts it locally.
 
-log_info "Creating secondary VNI on Subnet A for TEE+DROP"
+log_info "Creating initial Subnet A VNI for TEE+DROP (daemon auto-creates more as needed)"
 
 # Create VNI
 SECONDARY_VNI_ID=$(vpc_api GET "/v1/virtual_network_interfaces" | \

@@ -14,7 +14,7 @@
 
 {% if role == "vpc" %}
 <h2>VNI Management</h2>
-<p class="muted">VMware VM auto-discovery, secondary VNI IPs, and TEE+DROP forwarding rules.</p>
+<p class="muted">VMware VM auto-discovery, multi-VNI IP reservations, and per-interface TEE+DROP forwarding rules.</p>
 <div id="vni-info"
      hx-get="/vni/info"
      hx-trigger="load, every 15s"

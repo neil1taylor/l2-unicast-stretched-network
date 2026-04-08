@@ -266,7 +266,7 @@ Traffic classification:
 - **Internet reply** (src=1.1.1.1, dst=.5): marked → table 200 → Subnet B gateway → VPC inter-subnet → test VSI
 - **VMware VM reply** (src=.50, dst=.5): NOT marked → main table → /32 dev ens9 → VPC fabric → test VSI
 
-IP spoofing must be enabled on **both** the primary VNI (ens3, Subnet B) and secondary VNI (ens9, Subnet A) to allow forwarding packets with non-local source IPs.
+IP spoofing must be enabled on the primary VNI (ens3, Subnet B) and **all** Subnet A VNIs to allow forwarding packets with non-local source IPs. The daemon auto-enables IP spoofing when creating new VNIs.
 
 #### Route and VMware IP Daemon
 
@@ -275,9 +275,9 @@ The `/32 return routes` and `VMware VNI reserved IPs + TEE+DROP rules` are both 
 1. **Authentication:** Uses an IBM Cloud Trusted Profile with a direct CR link to the VSI. The daemon obtains an instance identity token from the VPC metadata service (`169.254.169.254`), then exchanges it for an IAM token via the metadata service's `/instance_identity/v1/iam_token` endpoint (bypasses account-level client ID enforcement on the external `iam.cloud.ibm.com` endpoint). Tokens are cached until near-expiry (~60 min).
 2. **Polling:** Every 60 seconds, queries `GET /v1/instances` and filters for VSIs on Subnet A by subnet ID.
 3. **Route reconciliation:** Compares desired VPC VSI IPs (from API) with current `/32 dev <subnet_a_iface>` routes. Adds missing routes, removes stale ones.
-4. **VMware IP discovery:** Polls `ip neigh show dev br0` to discover VMware VMs from the bridge neighbor table. Excludes infrastructure IPs (.253, .254, VNI primary, T1 gateway .1) and VPC VSI IPs (from step 2). Remaining IPs are VMware VMs.
-5. **VMware IP management:** For each discovered VMware IP not yet reserved on the secondary VNI, creates a VNI reserved IP via `POST /v1/subnets/{id}/reserved_ips` + `PUT /v1/virtual_network_interfaces/{id}/ips/{rip_id}` and adds TEE+DROP iptables rules. For VMware IPs that disappear (neighbor FAILED/absent for 5 consecutive cycles), removes the reserved IP and TEE+DROP rules. Auto-managed IPs are named `l2ext-auto-{last-octet}`.
-6. **State persistence:** Writes auto-managed VMware IPs to `/var/lib/l2ext/vmware-ips.state`. The bridge setup script reads this at boot to restore TEE+DROP rules before the daemon's first cycle.
+4. **VMware IP discovery:** Polls `ip neigh show dev br0` to discover VMware VMs from the bridge neighbor table. Excludes infrastructure IPs (.253, .254, VNI primaries, T1 gateway .1) and VPC VSI IPs (from step 2). Remaining IPs are VMware VMs.
+5. **Multi-VNI management:** Maintains a list of Subnet A VNIs (`/var/lib/l2ext/vni-list.state`). For each discovered VMware IP, finds a VNI with available capacity. If all VNIs are full, creates a new VNI on Subnet A (up to `MAX_SUBNET_A_VNIS`), attaches it to the VSI, brings the interface up, and removes the kernel /24 route. Reserves the IP on the chosen VNI and adds TEE+DROP iptables rules **on the specific interface** for that VNI (fabric delivers to the VNI that owns the reserved IP). For VMware IPs that disappear (neighbor FAILED/absent for 5 consecutive cycles), removes the reserved IP and TEE+DROP rules from the correct VNI/interface.
+6. **State persistence:** Writes auto-managed VMware IPs to `/var/lib/l2ext/vmware-ips.state` (format: `IP:VNI_ID:IFACE` per line). The bridge setup script reads this at boot to restore per-interface TEE+DROP rules before the daemon's first cycle. At startup, the daemon re-maps VNI IDs to interface names by matching MACs from the VPC API to local `/sys/class/net/*/address` (handles interface name changes across reboots).
 7. **Safety:** On API or token failure, the daemon logs a warning and keeps existing state — it never flushes routes or removes reservations on error.
 
 The daemon is deployed by script 10 and managed via systemd (`l2vpn-route-daemon.service`). The trusted profile and metadata service are provisioned by script 07. When a VM migrates from VMware to VPC and a new VSI appears on Subnet A, the daemon picks up the new IP within one poll cycle. When a new VMware VM appears and sends any traffic, its IP is discovered from the bridge neighbor table and reserved on the VNI within one poll cycle.
@@ -322,25 +322,29 @@ The practical outcome is unchanged — secondary IPs cannot be used for forwardi
 
 ### TEE+DROP: Same-Subnet Forwarding (Working)
 
-Since the fabric delivers to ens9 and iptables PREROUTING runs before the kernel's local delivery decision, `iptables TEE+DROP` redirects the packet to VMware before the kernel accepts it. This is now the production mechanism for VPC Subnet A → VMware traffic.
+Since the fabric delivers to the Subnet A VNI that owns the reserved IP, and iptables PREROUTING runs before the kernel's local delivery decision, `iptables TEE+DROP` redirects the packet to VMware before the kernel accepts it. This is the production mechanism for VPC Subnet A → VMware traffic.
+
+**Fabric delivers to the specific VNI** — tested and confirmed. When multiple VNIs exist on Subnet A, a reserved IP on VNI #2 (ens10) is delivered exclusively to ens10, never ens9. This means TEE+DROP rules must specify the correct `-i <interface>` per IP.
 
 ```bash
-# On L2 VPN VSI — ens9 has VMware IPs as secondary reserved IPs on the VNI
+# On L2 VPN VSI — Subnet A VNIs have VMware IPs as reserved IPs
 # TEE copies packet to VMware bridge IP (192.168.10.253) via br0/vxlan0
 # DROP discards the local copy so kernel never accepts it
 
-# Static: bridge gateway (always present)
+# Static: bridge gateway (always present, on first Subnet A interface)
 iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.253 -j TEE --gateway 192.168.10.253
 iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.253 -j DROP
 
 # Auto-managed by route daemon: VMware VM IPs (discovered from br0 neighbor table)
-# e.g., for VM-A (.50) the daemon adds:
-iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.50 -j TEE --gateway 192.168.10.253
+# Each rule targets the specific interface for the VNI that owns the IP:
+iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.50 -j TEE --gateway 192.168.10.253   # VNI #1
 iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.50 -j DROP
+iptables -t mangle -A PREROUTING -i ens10 -d 192.168.10.70 -j TEE --gateway 192.168.10.253  # VNI #2
+iptables -t mangle -A PREROUTING -i ens10 -d 192.168.10.70 -j DROP
 ```
 
 **Traffic flow (confirmed working):**
-1. test-vsi-1 sends to .50 → VPC proxy-ARPs (ens9 MAC, from reserved IP binding) → fabric delivers to ens9
+1. test-vsi-1 sends to .50 → VPC proxy-ARPs (VNI MAC, from reserved IP binding) → fabric delivers to the VNI's interface
 2. iptables PREROUTING: TEE copies packet to gateway 192.168.10.253 (VMware L2 VPN Host br0 IP)
 3. TEE copy routes via `192.168.10.0/24 dev br0` → ARP resolves .253 on vxlan0 → copy goes to VMware
 4. iptables DROP discards the original (kernel never accepts .50 locally)
@@ -350,13 +354,14 @@ iptables -t mangle -A PREROUTING -i ens9 -d 192.168.10.50 -j DROP
 **Requirements:**
 1. ARP for VMware bridge IP (192.168.10.253) must be resolved on br0 via vxlan0 BEFORE adding TEE rules — the bridge setup script pre-populates this with a ping
 2. ICMP `send_redirects` must be disabled on br0 and all — otherwise intermediate nodes send ICMP redirects that cause first-packet loss
-3. **Proxy ARP on br0** — enabled so VMware hosts can resolve VPC VSI IPs. Linux proxy ARP responds when the route for the requested IP points to a *different* interface than the one the ARP arrived on. Since /32 routes for VPC VSIs point to ens9 (not br0), the kernel responds to VMware-side ARPs on br0 with the bridge MAC. No static ARP entries needed.
-4. **/32 routes must use `dev ens9`** (not `via gateway dev br0`) — this is what makes proxy ARP work (different interface condition). The route daemon creates these automatically.
+3. **Proxy ARP on br0** — enabled so VMware hosts can resolve VPC VSI IPs. Linux proxy ARP responds when the route for the requested IP points to a *different* interface than the one the ARP arrived on. Since /32 routes for VPC VSIs point to a Subnet A interface (not br0), the kernel responds to VMware-side ARPs on br0 with the bridge MAC.
+4. **/32 routes must use `dev <subnet_a_iface>`** (not `via gateway dev br0`) — this is what makes proxy ARP work (different interface condition). The route daemon creates these automatically, always using the first Subnet A interface.
+5. **New Subnet A interfaces start DOWN** — the daemon must `ip link set <iface> up` after creating and attaching a new VNI. The bridge setup script also brings up all Subnet A interfaces at boot.
 
 **Why this approach avoids VPC detection:**
 The ip rule priority test proved VPC monitors the kernel's FIB/routing state. But iptables TEE+DROP operates in the **netfilter** layer, which is separate from the routing tables. VPC's hypervisor introspection does not appear to monitor netfilter rules.
 
-**Adding new VMware VMs:** Automatic. The route daemon discovers new VMware VMs from the br0 neighbor table each poll cycle (60s). When a new IP appears that isn't infrastructure (.253, .254, VNI primary) and isn't a VPC VSI, the daemon reserves it on the secondary VNI via the VPC API and adds TEE+DROP iptables rules. When a VM disappears (neighbor FAILED/absent for 5 consecutive cycles), the daemon removes the reservation and rules. State is persisted to `/var/lib/l2ext/vmware-ips.state` for boot restoration. Only infrastructure IPs (.253 bridge gateway, .254 bridge overlay) are statically reserved by script 06. **Limit: 8 IPs per VNI** (1 primary + 7 secondary). Scale beyond this with additional VNIs.
+**Adding new VMware VMs:** Automatic. The route daemon discovers new VMware VMs from the br0 neighbor table each poll cycle (60s). When a new IP appears, the daemon finds a VNI with available capacity and reserves the IP on it. If all VNIs are full (8 IPs per VNI), the daemon creates a new VNI on Subnet A, attaches it to the VSI, and reserves the IP there. TEE+DROP rules target the correct interface for each VNI. When a VM disappears (neighbor FAILED/absent for 5 consecutive cycles), the daemon removes the reservation and rules. State is persisted to `/var/lib/l2ext/vmware-ips.state` (format: `IP:VNI_ID:IFACE`) for boot restoration. **Limit: 8 IPs per VNI** (1 primary + 7 secondary). Max VNIs = profile NIC limit - 1 (cx3d-24x60: 9 VNIs = ~60 VMware VM IPs).
 
 **Adding new VPC VSIs:** The /32 route daemon picks up new VSIs automatically within one poll cycle (60s). Proxy ARP on br0 handles VMware-side ARP resolution — no manual ARP entries needed.
 
@@ -393,13 +398,13 @@ VMware-initiated traffic to a VPC Subnet A VSI.
 6. L2 VPN VSI kernel: /32 route `192.168.10.5 dev ens9` → VPC fabric → **delivered to test-vsi-1**
 
 **Return (.5 → .50):**
-7. test-vsi-1 replies to .50 — VPC fabric delivers to ens9 (reserved IP match on VNI)
+7. test-vsi-1 replies to .50 — VPC fabric delivers to the Subnet A VNI that owns .50
 8. iptables TEE copies packet to VMware bridge (.253) via br0, DROP discards local copy
 9. br0 → vxlan0 → WireGuard → VMware bridge delivers to VM-A
 
 #### 2. VSI → VM (e.g., test-vsi-1 .5 → VM-A .50) — TEE+DROP
 
-VPC fabric drops direct same-subnet traffic to .50 (no VSI owns it). The TEE+DROP workaround uses a reserved IP on the L2 VPN VSI's Subnet A VNI (ens9).
+VPC fabric drops direct same-subnet traffic to .50 (no VSI owns it). The TEE+DROP workaround uses a reserved IP on one of the L2 VPN VSI's Subnet A VNIs.
 
 **Outbound:**
 1. test-vsi-1 sends to .50 — VPC proxy-ARPs (ens9 VNI has .50 as reserved IP)
@@ -451,7 +456,7 @@ All internet egress from Subnet A VSIs flows through VMware's NSX T1/T0. Externa
 7. iptables mark: src=internet IP (not in 192.168.10.0/24) → fwmark 200 → policy table 200
 8. Table 200: default via 192.168.20.1 → Subnet B gateway → VPC inter-subnet → **delivered to test-vsi-1**
 
-> **Why policy routing:** VPC infrastructure TCP conntrack requires symmetric paths. The request arrives via ens3/Subnet B (custom route). If the reply exits via ens9/Subnet A, VPC drops TCP (conntrack mismatch). ICMP works either way but TCP does not. The iptables mark (`! -s 192.168.10.0/24 -d 192.168.10.0/24`) routes internet replies via Subnet B (symmetric), while VMware VM replies (source in 192.168.10.0/24) use the ens9 /32 routes. IP spoofing on both ens3 (primary VNI) and ens9 (secondary VNI) is required to allow forwarding packets with non-local source IPs.
+> **Why policy routing:** VPC infrastructure TCP conntrack requires symmetric paths. The request arrives via ens3/Subnet B (custom route). If the reply exits via a Subnet A interface, VPC drops TCP (conntrack mismatch). ICMP works either way but TCP does not. The iptables mark (`! -s 192.168.10.0/24 -d 192.168.10.0/24`) routes internet replies via Subnet B (symmetric), while VMware VM replies (source in 192.168.10.0/24) use the /32 routes via the first Subnet A interface. IP spoofing on both ens3 (primary VNI) and all Subnet A VNIs is required to allow forwarding packets with non-local source IPs.
 
 #### 6. VM → External (e.g., VM-A .50 → internet)
 
@@ -505,10 +510,11 @@ Subnet A  192.168.10.0/24                    Workload Segment  192.168.10.0/24
   Egress CR 0.0.0.0/0 → L2 VPN VSI
                                              L2 VPN Host (Ubuntu, 2 NICs)
 Subnet B  192.168.20.0/24 (transit)               ens192: 10.134.159.122 (classic VLAN 832) │
-  L2 VPN VSI                                   ens224: workload segment ──┐
+  L2 VPN VSI (cx3d-24x60, 10 NICs)             ens224: workload segment ──┐
   ens3 (192.168.20.x) ─┐                                                    br0
                      br0 (neigh_suppress)                           vxlan0 ─┘
   vxlan0 ────────────┘                           vxlan0 ─┘
+  ens9..ens17: Subnet A VNIs (auto-managed, up to 9)
        │                                              │
        └── VXLAN VNI 100 (172.16.255.1 ↔ 172.16.255.2) ──┘
               │                                    │

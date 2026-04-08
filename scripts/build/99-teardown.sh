@@ -153,26 +153,38 @@ delete_if_exists "instance" "${L2TEST_VSI_2_ID:-}"
 delete_if_exists "instance" "${TEST_VSI_2_ID:-}"
 delete_if_exists "instance" "${TEST_VSI_1_ID:-}"
 
-# Delete secondary VNI (TEE+DROP NIC on Subnet A) before deleting L2VPN VSI
-if [[ -n "${SECONDARY_VNI_ID:-}" ]]; then
-  log_info "Cleaning up secondary VNI: $SECONDARY_VNI_ID"
-  # Release all secondary reserved IPs from VNI
-  RIPS=$(vpc_api GET "/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips" 2>/dev/null | jq -r '.ips[].id' 2>/dev/null) || true
-  for rip_id in $RIPS; do
-    vpc_api DELETE "/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips/${rip_id}" 2>/dev/null || true
-  done
-  # Detach from VSI
-  if [[ -n "${L2VPN_VSI_ID:-}" ]]; then
-    ATTACH_ID=$(vpc_api GET "/v1/instances/${L2VPN_VSI_ID}/network_attachments" 2>/dev/null | \
-      jq -r '.network_attachments[] | select(.type=="secondary") | .id' 2>/dev/null) || true
-    if [[ -n "${ATTACH_ID:-}" ]]; then
-      vpc_api DELETE "/v1/instances/${L2VPN_VSI_ID}/network_attachments/${ATTACH_ID}" 2>/dev/null || true
-      sleep 10
-    fi
-  fi
-  # Delete VNI
-  vpc_api DELETE "/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}" 2>/dev/null || true
-  # Delete remaining reserved IPs (freed when VNI deletes)
+# Delete ALL secondary VNIs (Subnet A) before deleting L2VPN VSI.
+# The daemon may have auto-created additional VNIs beyond SECONDARY_VNI_ID.
+# Discover all secondary attachments from the VSI's network attachments.
+if [[ -n "${L2VPN_VSI_ID:-}" ]]; then
+  log_info "Cleaning up all Subnet A VNIs"
+  ALL_SECONDARY=$(vpc_api GET "/v1/instances/${L2VPN_VSI_ID}/network_attachments" 2>/dev/null | \
+    jq -r '.network_attachments[] | select(.type=="secondary") | "\(.id)\t\(.virtual_network_interface.id)"' 2>/dev/null) || true
+
+  while IFS=$'\t' read -r attach_id vni_id; do
+    [[ -z "$attach_id" ]] && continue
+    log_info "Cleaning up VNI: $vni_id (attachment: $attach_id)"
+
+    # Release all reserved IPs from VNI
+    RIPS=$(vpc_api GET "/v1/virtual_network_interfaces/${vni_id}/ips" 2>/dev/null | jq -r '.ips[].id' 2>/dev/null) || true
+    for rip_id in $RIPS; do
+      vpc_api DELETE "/v1/virtual_network_interfaces/${vni_id}/ips/${rip_id}" 2>/dev/null || true
+    done
+
+    # Detach from VSI
+    vpc_api DELETE "/v1/instances/${L2VPN_VSI_ID}/network_attachments/${attach_id}" 2>/dev/null || true
+  done <<< "$ALL_SECONDARY"
+
+  # Wait for detachments
+  sleep 10
+
+  # Delete the VNIs (now detached)
+  while IFS=$'\t' read -r attach_id vni_id; do
+    [[ -z "$vni_id" ]] && continue
+    vpc_api DELETE "/v1/virtual_network_interfaces/${vni_id}" 2>/dev/null || true
+  done <<< "$ALL_SECONDARY"
+
+  # Clean up any remaining l2ext-* reserved IPs on Subnet A
   sleep 10
   if [[ -n "${SUBNET_A_ID:-}" ]]; then
     for rip in $(vpc_api GET "/v1/subnets/${SUBNET_A_ID}/reserved_ips" 2>/dev/null | \
@@ -180,7 +192,7 @@ if [[ -n "${SECONDARY_VNI_ID:-}" ]]; then
       vpc_api DELETE "/v1/subnets/${SUBNET_A_ID}/reserved_ips/${rip}" 2>/dev/null || true
     done
   fi
-  log_info "Secondary VNI and reserved IPs cleaned up"
+  log_info "All Subnet A VNIs and reserved IPs cleaned up"
 fi
 
 # Delete L2 VPN VSI

@@ -36,13 +36,13 @@ VPC Subnet B (192.168.20.0/24)             VMware (192.168.10.0/24)
 
 VXLAN carries L2 frames between the two sites via a bridge (br0) on each side. WireGuard encrypts the VXLAN so the VPC fabric's source validation and unknown unicast rules don't block bridged VMware frames.
 
-Each VMware IP must be reserved on the subnet interface (ens9) via the VPC API — the fabric only proxy-ARPs and delivers traffic for API-reserved IPs. Without the reservation, VSIs can't even ARP for VMware destinations. Infrastructure IPs (.253, .254) are reserved statically during provisioning. VMware VM IPs are auto-managed by the route daemon, which discovers them from the br0 neighbor table and creates/removes VNI reservations dynamically.
+Each VMware IP must be reserved on a Subnet A VNI via the VPC API — the fabric only proxy-ARPs and delivers traffic for API-reserved IPs. Without the reservation, VSIs can't even ARP for VMware destinations. Infrastructure IPs (.253, .254) are reserved statically during provisioning. VMware VM IPs are auto-managed by the route daemon, which discovers them from the br0 neighbor table and creates/removes VNI reservations dynamically. When a VNI fills (8 IPs max), the daemon automatically creates a new VNI on Subnet A and attaches it to the VSI — scaling up to the profile's NIC limit (e.g., 9 Subnet A VNIs on cx3d-24x60 = ~60 VMware VMs).
 
-When a packet arrives on the subnet interface for a VMware IP, iptables TEE copies it to the VMware bridge MAC via br0, then DROP discards the original. This bridges the gap between the subnet interface (where VPC fabric delivers) and br0 (where the tunnel is). The route daemon also manages these TEE+DROP rules for auto-discovered VMware VMs.
+The VPC fabric delivers packets to the specific VNI that owns the reserved IP. When a packet arrives on a Subnet A interface, iptables TEE copies it to the VMware bridge MAC via br0, then DROP discards the original. This bridges the gap between the Subnet A interface (where VPC fabric delivers) and br0 (where the tunnel is). The route daemon manages TEE+DROP rules per-interface for each auto-discovered VMware VM.
 
-/32 routes via the subnet interface are created for each VPC VSI on Subnet A. These are more specific than the /24 on br0, so return traffic from VMware routes via the subnet interface to the VPC fabric instead of looping back into the tunnel. They also enable proxy ARP on br0 — Linux only proxy-ARPs when the route points to a different interface than where the ARP arrived.
+/32 routes via the first Subnet A interface are created for each VPC VSI on Subnet A. These are more specific than the /24 on br0, so return traffic from VMware routes to the VPC fabric instead of looping back into the tunnel. They also enable proxy ARP on br0 — Linux only proxy-ARPs when the route points to a different interface than where the ARP arrived.
 
-The route daemon watches for both VPC VSIs (via the VPC API) and VMware VMs (via the br0 neighbor table), dynamically managing /32 routes, VNI reservations, and TEE+DROP rules as machines come and go.
+The route daemon watches for both VPC VSIs (via the VPC API) and VMware VMs (via the br0 neighbor table), dynamically managing /32 routes, multi-VNI reservations, and per-interface TEE+DROP rules as machines come and go.
 
 ## Quick Start
 
@@ -129,9 +129,9 @@ This eliminates the MTU penalty from tunnel encapsulation (inner MTU goes from 1
 
 | File | Purpose |
 |------|---------|
-| `scripts/l2vpn-route-daemon.sh` | Polls VPC API and br0 neighbor table; manages /32 routes for VPC VSIs, VNI reservations and TEE+DROP rules for VMware VMs |
-| `scripts/l2vpn-route-daemon.service` | Systemd unit for the route daemon |
-| `scripts/l2vpn-vsi-bridge.service` | Systemd unit for the VXLAN-over-WireGuard bridge |
+| `scripts/build/l2vpn-route-daemon.sh` | Polls VPC API and br0 neighbor table; manages /32 routes for VPC VSIs, multi-VNI reservations and per-interface TEE+DROP rules for VMware VMs; auto-creates VNIs when capacity is exhausted |
+| `scripts/build/l2vpn-route-daemon.service` | Systemd unit for the route daemon |
+| `scripts/build/l2vpn-vsi-bridge.service` | Systemd unit for the VXLAN-over-WireGuard bridge |
 
 ### Libraries
 

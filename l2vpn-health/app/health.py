@@ -247,10 +247,29 @@ def collect_managed_routes() -> list[dict]:
 
 
 def collect_vni_management() -> dict:
-    """Collect VNI secondary IP and TEE+DROP management state."""
-    # Discovered VMware VMs from state file
+    """Collect multi-VNI IP reservation and TEE+DROP management state."""
+    # Discovered VMware VMs from state file (format: IP:VNI_ID:IFACE or plain IP)
+    vmware_ips = []
     state_result = _run(["cat", "/var/lib/l2ext/vmware-ips.state"])
-    vmware_ips = [ip for ip in state_result.stdout.strip().split("\n") if ip]
+    for line in state_result.stdout.strip().split("\n"):
+        if not line:
+            continue
+        parts = line.split(":")
+        entry = {"ip": parts[0]}
+        if len(parts) >= 3:
+            entry["vni_id"] = parts[1]
+            entry["interface"] = parts[2]
+        vmware_ips.append(entry)
+
+    # VNI list from state file (format: VNI_ID:IFACE)
+    vni_list = []
+    vni_list_result = _run(["cat", "/var/lib/l2ext/vni-list.state"])
+    for line in vni_list_result.stdout.strip().split("\n"):
+        if not line:
+            continue
+        parts = line.split(":")
+        if len(parts) >= 2:
+            vni_list.append({"id": parts[0], "interface": parts[1]})
 
     # Route daemon config for context
     conf_result = _run(["cat", "/etc/l2vpn-route-daemon.conf"])
@@ -266,40 +285,41 @@ def collect_vni_management() -> dict:
     for line in ipt_result.stdout.strip().split("\n"):
         if "TEE" in line:
             parts = line.split()
-            # format: pkts bytes TEE ... destination ... TEE gw:X.X.X.X
             pkts = parts[0]
             bytes_val = parts[1]
+            # Find input interface (field after "in")
+            in_iface = ""
+            for i, p in enumerate(parts):
+                if i >= 3 and parts[i-1] == "--" or (re.match(r"^ens\d+$", p) and i < 8):
+                    pass
+            # Parse from known iptables -v format: pkts bytes TARGET prot opt in out src dst ...
+            in_iface = parts[5] if len(parts) > 5 else ""
             dest = ""
             gw = ""
             for i, p in enumerate(parts):
-                if p == "destination" or (re.match(r"\d+\.\d+\.\d+\.\d+", p) and "gw:" not in p and parts[i-1] not in ("TEE", "gw:") and i > 5):
-                    pass
-                if p.startswith("gw:"):
-                    gw = p[3:]
-            # Destination is in the 9th field (0-indexed) for iptables -v
-            # Easier: just find the IP before "TEE gw:"
-            for i, p in enumerate(parts):
                 if p == "TEE" and i + 1 < len(parts) and parts[i+1].startswith("gw:"):
                     gw = parts[i+1][3:]
-                    # dest is the field before TEE
                     dest = parts[i-1] if i > 0 else ""
             tee_rules.append({
                 "dest_ip": dest,
                 "gateway": gw,
+                "interface": in_iface,
                 "packets": pkts,
                 "bytes": bytes_val,
             })
 
-    # Secondary VNI interface IPs
-    vni_iface = config.get("SUBNET_A_IFACE", "ens9")
-    addr_result = _run(["ip", "-4", "addr", "show", vni_iface])
-    vni_ips = re.findall(r"inet (\S+)", addr_result.stdout)
+    # Per-VNI IP counts
+    for vni in vni_list:
+        vni["ip_count"] = sum(1 for vm in vmware_ips if vm.get("vni_id") == vni["id"])
+        # Add static IPs count (infrastructure IPs on first VNI)
+        addr_result = _run(["ip", "-4", "addr", "show", vni["interface"]])
+        vni["ips"] = re.findall(r"inet (\S+)", addr_result.stdout)
 
     return {
         "vmware_ips": vmware_ips,
-        "vni_interface": vni_iface,
-        "vni_ips": vni_ips,
-        "vni_id": config.get("SECONDARY_VNI_ID", ""),
+        "vni_list": vni_list,
+        "vni_count": len(vni_list),
+        "max_subnet_a_vnis": config.get("MAX_SUBNET_A_VNIS", "4"),
         "max_secondary_ips": config.get("MAX_VNI_SECONDARY_IPS", "7"),
         "stale_cycles": config.get("STALE_CYCLES_BEFORE_CLEANUP", "5"),
         "static_reserved": config.get("STATIC_RESERVED_IPS", "").split(),

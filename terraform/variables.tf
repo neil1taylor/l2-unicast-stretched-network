@@ -279,13 +279,13 @@ variable "nsx_t0_public_snat_ip" {
   description = "Dedicated public SNAT IP on T0 (not the uplink interface IP)"
 }
 
-# ── Reserved IPs for TEE+DROP ──
+# ── Reserved IPs for infrastructure (static) ──
+# VMware VM IPs (.50, .60, etc.) are auto-managed by the route daemon —
+# it discovers them from the bridge neighbor table and creates VNI reservations dynamically.
 
 variable "reserved_ips" {
   type = map(string)
   default = {
-    "l2ext-vmware-50"  = "192.168.10.50"
-    "l2ext-vmware-60"  = "192.168.10.60"
     "l2ext-vmware-253" = "192.168.10.253"
     "l2ext-bridge-254" = "192.168.10.254"
   }

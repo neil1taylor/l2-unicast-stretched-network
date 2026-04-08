@@ -2,7 +2,8 @@
 # Route and VMware IP reconciliation daemon for L2 VPN VSI.
 # Polls VPC API for Subnet A VSIs and maintains /32 return routes.
 # Discovers VMware VMs from bridge neighbor table and auto-manages
-# VNI reserved IPs + TEE+DROP iptables rules.
+# VNI reserved IPs + TEE+DROP iptables rules across multiple VNIs.
+# When all VNIs are full, creates new VNIs automatically (up to MAX_SUBNET_A_VNIS).
 # Authenticates via IBM Cloud Trusted Profile (instance identity).
 # Deployed to /usr/local/bin/l2vpn-route-daemon.sh by script 10.
 
@@ -12,7 +13,8 @@ CONFIG_FILE="/etc/l2vpn-route-daemon.conf"
 TAG="l2ext-route-daemon"
 API_VERSION="2026-03-31"
 STATE_DIR="/var/lib/l2ext"
-STATE_FILE="${STATE_DIR}/vmware-ips.state"
+VNI_LIST_FILE="${STATE_DIR}/vni-list.state"
+VMWARE_STATE_FILE="${STATE_DIR}/vmware-ips.state"
 
 # Cached IAM token and expiry (epoch seconds)
 IAM_TOKEN=""
@@ -21,14 +23,19 @@ IAM_EXPIRY=0
 # Stale counters: associative array of ip -> consecutive stale cycles
 declare -A STALE_COUNTERS
 
+# VNI registry: parallel arrays (bash 4 associative arrays keyed by VNI ID)
+# Populated at startup and when new VNIs are created
+declare -A VNI_IFACE    # vni_id -> interface name (e.g., ens9)
+declare -a VNI_IDS      # ordered list of VNI IDs
+
+# IP-to-VNI mapping: tracks which VNI each auto-managed IP is on
+declare -A IP_VNI       # ip -> vni_id
+declare -A IP_IFACE     # ip -> interface name
+
 log() { logger -t "$TAG" "$*"; }
 
 # ── Authentication ──
-# Uses the VPC metadata service to obtain IAM tokens in a single call.
-# This avoids the external iam.cloud.ibm.com endpoint which is subject
-# to account-level client ID enforcement (BXNIM0454E).
 
-# Get instance identity token from metadata service
 get_instance_token() {
   curl -sf -X PUT "http://169.254.169.254/instance_identity/v1/token?version=2022-08-08" \
     -H "Metadata-Flavor: ibm" \
@@ -36,7 +43,6 @@ get_instance_token() {
     -d '{"expires_in": 300}' | jq -r '.access_token // empty'
 }
 
-# Exchange instance identity token for IAM token via metadata service
 get_iam_token() {
   local instance_token="$1"
   curl -sf -X POST "http://169.254.169.254/instance_identity/v1/iam_token?version=2022-08-08" \
@@ -46,7 +52,6 @@ get_iam_token() {
     -d "{\"trusted_profile\": {\"id\": \"${TRUSTED_PROFILE_ID}\"}}"
 }
 
-# Refresh IAM token if expired or within 60s of expiry
 ensure_iam_token() {
   local now
   now=$(date +%s)
@@ -78,7 +83,6 @@ ensure_iam_token() {
     return 1
   fi
 
-  # Refresh 60s before actual expiry
   IAM_EXPIRY=$(( now + expires_in - 60 ))
   log "IAM token refreshed (expires in ${expires_in}s)"
   return 0
@@ -90,7 +94,6 @@ vpc_api() {
   local method="$1" path="$2" body="${3:-}"
   local url="https://${REGION}.iaas.cloud.ibm.com${path}"
 
-  # Append version and generation if not already in the URL
   if [[ "$url" != *"version="* ]]; then
     local sep="?"
     [[ "$url" == *"?"* ]] && sep="&"
@@ -105,9 +108,221 @@ vpc_api() {
   curl "${args[@]}"
 }
 
+# ── VNI registry management ──
+
+# Load VNI list from state file. If no file exists, initialize from legacy
+# single-VNI config (SECONDARY_VNI_ID / SUBNET_A_IFACE).
+load_vni_list() {
+  VNI_IDS=()
+
+  if [[ -f "$VNI_LIST_FILE" ]]; then
+    while IFS=: read -r vni_id iface; do
+      [[ -z "$vni_id" ]] && continue
+      VNI_IDS+=("$vni_id")
+      VNI_IFACE["$vni_id"]="$iface"
+    done < "$VNI_LIST_FILE"
+  fi
+
+  # Backward-compatible: if no VNI list file but legacy config exists, seed it
+  if [[ ${#VNI_IDS[@]} -eq 0 && -n "${SECONDARY_VNI_ID:-}" ]]; then
+    VNI_IDS+=("$SECONDARY_VNI_ID")
+    VNI_IFACE["$SECONDARY_VNI_ID"]="$SUBNET_A_IFACE"
+    save_vni_list
+    log "Initialized VNI list from legacy config: ${SECONDARY_VNI_ID}:${SUBNET_A_IFACE}"
+  fi
+}
+
+save_vni_list() {
+  local tmp="${VNI_LIST_FILE}.tmp"
+  : > "$tmp"
+  for vni_id in "${VNI_IDS[@]}"; do
+    echo "${vni_id}:${VNI_IFACE[$vni_id]}" >> "$tmp"
+  done
+  mv -f "$tmp" "$VNI_LIST_FILE"
+}
+
+# Re-map VNI IDs to interface names by matching MACs. Handles interface name
+# changes across reboots (ens9 could become ens10 if attachment order changes).
+remap_vni_interfaces() {
+  local changed=0
+  for vni_id in "${VNI_IDS[@]}"; do
+    local api_mac stored_iface current_iface
+    stored_iface="${VNI_IFACE[$vni_id]}"
+
+    # Get MAC from VPC API
+    api_mac=$(vpc_api GET "/v1/virtual_network_interfaces/${vni_id}" | jq -r '.mac_address // empty')
+    if [[ -z "$api_mac" ]]; then
+      log "WARNING: Could not get MAC for VNI ${vni_id} — keeping stored interface ${stored_iface}"
+      continue
+    fi
+    # Normalize MAC to lowercase
+    api_mac=$(echo "$api_mac" | tr '[:upper:]' '[:lower:]')
+
+    # Find local interface with this MAC
+    current_iface=""
+    for iface_path in /sys/class/net/ens*/address; do
+      [[ -f "$iface_path" ]] || continue
+      local local_mac
+      local_mac=$(cat "$iface_path" | tr '[:upper:]' '[:lower:]')
+      if [[ "$local_mac" == "$api_mac" ]]; then
+        current_iface=$(basename "$(dirname "$iface_path")")
+        break
+      fi
+    done
+
+    if [[ -z "$current_iface" ]]; then
+      log "WARNING: No local interface found for VNI ${vni_id} MAC ${api_mac}"
+      continue
+    fi
+
+    if [[ "$current_iface" != "$stored_iface" ]]; then
+      log "VNI ${vni_id} interface changed: ${stored_iface} → ${current_iface}"
+      VNI_IFACE["$vni_id"]="$current_iface"
+      changed=1
+    fi
+  done
+
+  if [[ "$changed" -eq 1 ]]; then
+    save_vni_list
+  fi
+}
+
+# Exclude VNI primary IPs from auto-management. Each VNI's primary IP is
+# auto-assigned by VPC and must never be removed.
+exclude_vni_primary_ips() {
+  for vni_id in "${VNI_IDS[@]}"; do
+    local iface="${VNI_IFACE[$vni_id]}"
+    local primary_ip
+    primary_ip=$(ip -4 addr show "$iface" 2>/dev/null | awk '/inet / {split($2,a,"/"); print a[1]}')
+    if [[ -n "$primary_ip" ]]; then
+      STATIC_RESERVED_IPS="${STATIC_RESERVED_IPS} ${primary_ip}"
+      log "VNI primary IP detected on ${iface}: ${primary_ip} (excluded)"
+    fi
+  done
+}
+
+# Ensure all VNI interfaces are UP and have /24 routes removed.
+prepare_vni_interfaces() {
+  for vni_id in "${VNI_IDS[@]}"; do
+    local iface="${VNI_IFACE[$vni_id]}"
+    # Bring up if down
+    if [[ "$(cat /sys/class/net/${iface}/operstate 2>/dev/null)" != "up" ]]; then
+      ip link set "$iface" up 2>/dev/null || true
+      log "Brought up interface ${iface}"
+    fi
+    # Remove conflicting /24 route
+    ip route del 192.168.10.0/24 dev "$iface" 2>/dev/null || true
+  done
+}
+
+# ── Auto-VNI creation ──
+
+# Get instance ID from metadata service
+get_instance_id() {
+  curl -sf "http://169.254.169.254/metadata/v1/instance/initialization?version=2022-08-08" \
+    -H "Metadata-Flavor: ibm" | jq -r '.keys[0].id // empty' 2>/dev/null
+  # Fallback: parse from instance identity
+  if [[ -z "${INSTANCE_ID:-}" ]]; then
+    INSTANCE_ID=$(curl -sf "http://169.254.169.254/metadata/v1/instance?version=2022-08-08" \
+      -H "Metadata-Flavor: ibm" | jq -r '.id // empty' 2>/dev/null)
+  fi
+}
+
+# Create a new VNI on Subnet A, attach to this VSI, and register it.
+# Returns 0 on success (new VNI ID and interface available in VNI_IDS/VNI_IFACE).
+create_and_attach_vni() {
+  local vni_index=${#VNI_IDS[@]}
+  local vni_name="l2ext-subnet-a-vni-${vni_index}"
+
+  log "Creating new VNI: ${vni_name}"
+
+  # Snapshot current interfaces
+  local before
+  before=$(ls /sys/class/net/ 2>/dev/null | grep ^ens | sort)
+
+  # Create VNI. IP spoofing is not enabled — it's not required on auto-created
+  # VNIs because TEE+DROP operates in netfilter before routing decisions, so the
+  # VPC fabric's source IP validation is never triggered on these interfaces.
+  local vni_response vni_id
+  vni_response=$(vpc_api POST "/v1/virtual_network_interfaces" "{
+    \"name\": \"${vni_name}\",
+    \"subnet\": {\"id\": \"${SUBNET_A_ID}\"},
+    \"security_groups\": [{\"id\": \"${SG_ID}\"}],
+    \"enable_infrastructure_nat\": true,
+    \"resource_group\": {\"id\": \"${RESOURCE_GROUP_ID}\"}
+  }")
+
+  vni_id=$(echo "$vni_response" | jq -r '.id // empty')
+  if [[ -z "$vni_id" ]]; then
+    local err_msg
+    err_msg=$(echo "$vni_response" | jq -r '.errors[0].message // "unknown error"')
+    log "ERROR: Failed to create VNI ${vni_name}: ${err_msg}"
+    return 1
+  fi
+  log "Created VNI ${vni_name}: ${vni_id}"
+
+  # Attach to VSI
+  local attach_response attach_id
+  attach_response=$(vpc_api POST "/v1/instances/${INSTANCE_ID}/network_attachments" \
+    "{\"name\": \"${vni_name}-attachment\", \"virtual_network_interface\": {\"id\": \"${vni_id}\"}}")
+
+  attach_id=$(echo "$attach_response" | jq -r '.id // empty')
+  if [[ -z "$attach_id" ]]; then
+    local err_msg
+    err_msg=$(echo "$attach_response" | jq -r '.errors[0].message // "unknown error"')
+    log "ERROR: Failed to attach VNI ${vni_id}: ${err_msg}"
+    # Cleanup orphaned VNI
+    vpc_api DELETE "/v1/virtual_network_interfaces/${vni_id}" 2>/dev/null || true
+    return 1
+  fi
+  log "Attached VNI ${vni_id} to instance (attachment: ${attach_id})"
+
+  # Wait for new interface to appear (up to 30s)
+  local new_iface=""
+  for i in $(seq 1 30); do
+    local after
+    after=$(ls /sys/class/net/ 2>/dev/null | grep ^ens | sort)
+    new_iface=$(comm -13 <(echo "$before") <(echo "$after") | head -1)
+    if [[ -n "$new_iface" ]]; then
+      log "New interface detected: ${new_iface} (after ${i}s)"
+      break
+    fi
+    sleep 1
+  done
+
+  if [[ -z "$new_iface" ]]; then
+    log "ERROR: No new interface appeared after 30s for VNI ${vni_id}"
+    return 1
+  fi
+
+  # Bring up and remove /24 route
+  ip link set "$new_iface" up
+  ip route del 192.168.10.0/24 dev "$new_iface" 2>/dev/null || true
+
+  # Exclude the new VNI's primary IP (read from API response — the interface
+  # won't have an IP assigned since we don't run DHCP on auto-created VNIs)
+  local primary_ip
+  primary_ip=$(echo "$vni_response" | jq -r '.primary_ip.address // empty')
+  if [[ -z "$primary_ip" ]]; then
+    # Fallback to interface IP if DHCP ran
+    primary_ip=$(ip -4 addr show "$new_iface" 2>/dev/null | awk '/inet / {split($2,a,"/"); print a[1]}')
+  fi
+  if [[ -n "$primary_ip" ]]; then
+    STATIC_RESERVED_IPS="${STATIC_RESERVED_IPS} ${primary_ip}"
+    log "New VNI primary IP: ${primary_ip} (excluded)"
+  fi
+
+  # Register in VNI list
+  VNI_IDS+=("$vni_id")
+  VNI_IFACE["$vni_id"]="$new_iface"
+  save_vni_list
+
+  log "VNI ${vni_name} ready: ${vni_id} on ${new_iface}"
+  return 0
+}
+
 # ── Route reconciliation ──
 
-# Query VPC API for IPs of all instances on Subnet A
 get_desired_ips() {
   local response next_url ips page_ips
   ips=""
@@ -129,11 +344,9 @@ get_desired_ips() {
     next_url=$(echo "$response" | jq -r '.next.href // empty')
   done
 
-  # Return sorted, deduplicated, non-empty lines
   echo "$ips" | sort -u | grep -v '^$' || true
 }
 
-# Get current /32 routes managed by this daemon (192.168.10.X/32 dev SUBNET_A_IFACE)
 get_current_ips() {
   ip route show | awk -v iface="$SUBNET_A_IFACE" \
     '/^192\.168\.10\.[0-9]+/ && $0 ~ "dev " iface { split($1,a,"/"); print a[1] }' | sort -u
@@ -145,7 +358,6 @@ reconcile_routes() {
 
   current=$(get_current_ips)
 
-  # Add missing routes
   added=0
   while IFS= read -r ip; do
     [[ -z "$ip" ]] && continue
@@ -156,7 +368,6 @@ reconcile_routes() {
     fi
   done <<< "$desired"
 
-  # Remove stale routes
   removed=0
   while IFS= read -r ip; do
     [[ -z "$ip" ]] && continue
@@ -167,19 +378,16 @@ reconcile_routes() {
     fi
   done <<< "$current"
 
-  local desired_count current_count
-  desired_count=$(echo "$desired" | grep -c . || true)
-  current_count=$(echo "$current" | grep -c . || true)
-
   if [[ "$added" -gt 0 || "$removed" -gt 0 ]]; then
+    local desired_count current_count
+    desired_count=$(echo "$desired" | grep -c . || true)
+    current_count=$(echo "$current" | grep -c . || true)
     log "Routes reconciled: +${added} -${removed} (${desired_count} desired, was ${current_count})"
   fi
 }
 
-# ── VMware IP auto-management ──
+# ── VMware IP auto-management (multi-VNI) ──
 
-# Discover VMware VM IPs from bridge neighbor table.
-# Excludes infrastructure IPs and VPC VSI IPs.
 get_vmware_candidate_ips() {
   local vpc_ips="$1"
   local candidates=""
@@ -190,19 +398,12 @@ get_vmware_candidate_ips() {
     ip=$(echo "$line" | awk '{print $1}')
     state=$(echo "$line" | awk '{for(i=1;i<=NF;i++) if($i~/REACHABLE|STALE|DELAY|PROBE|NOARP|PERMANENT/) print $i}')
 
-    # Skip if no valid state (FAILED or incomplete)
     [[ -z "$state" ]] && continue
-
-    # Must be in the overlay subnet
     [[ "$ip" != 192.168.10.* ]] && continue
-
-    # Skip infrastructure IPs
     [[ "$ip" == "$BRIDGE_OVERLAY_IP" ]] && continue
     [[ "$ip" == "$VMWARE_BRIDGE_IP" ]] && continue
     [[ "$ip" == "192.168.10.1" ]] && continue
     echo "$STATIC_RESERVED_IPS" | grep -qw "$ip" && continue
-
-    # Skip VPC VSI IPs (those are handled by route reconciliation)
     echo "$vpc_ips" | grep -qx "$ip" && continue
 
     candidates="${candidates}${candidates:+$'\n'}${ip}"
@@ -211,21 +412,39 @@ get_vmware_candidate_ips() {
   echo "$candidates" | sort -u | grep -v '^$' || true
 }
 
-# Query VPC API for IPs currently reserved on the secondary VNI.
-# Returns tab-separated: address\tid
-get_current_vni_ips() {
-  local response
-  response=$(vpc_api GET "/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips")
-  if [[ -z "$response" ]]; then
-    log "ERROR: Failed to query VNI reserved IPs"
-    return 1
-  fi
-  echo "$response" | jq -r '.ips[] | "\(.address)\t\(.id)"'
+# Query ALL VNIs for their reserved IPs. Returns: address\trip_id\tvni_id
+get_all_vni_ips() {
+  local all_ips=""
+  for vni_id in "${VNI_IDS[@]}"; do
+    local response
+    response=$(vpc_api GET "/v1/virtual_network_interfaces/${vni_id}/ips")
+    if [[ -z "$response" ]]; then
+      log "WARNING: Failed to query IPs for VNI ${vni_id}"
+      continue
+    fi
+    local vni_ips
+    vni_ips=$(echo "$response" | jq -r ".ips[] | \"\(.address)\t\(.id)\t${vni_id}\"")
+    all_ips="${all_ips}${all_ips:+$'\n'}${vni_ips}"
+  done
+  echo "$all_ips"
 }
 
-# Reserve a VMware IP on the VNI: create reserved IP on subnet, then bind to VNI
+# Find a VNI with available IP capacity. Returns "vni_id:iface" or empty.
+get_vni_with_capacity() {
+  for vni_id in "${VNI_IDS[@]}"; do
+    local ip_count
+    ip_count=$(vpc_api GET "/v1/virtual_network_interfaces/${vni_id}/ips" | jq '.ips | length')
+    if [[ "$ip_count" -lt "$MAX_VNI_SECONDARY_IPS" ]]; then
+      echo "${vni_id}:${VNI_IFACE[$vni_id]}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Reserve a VMware IP on a specific VNI
 reserve_vmware_ip() {
-  local ip="$1"
+  local ip="$1" vni_id="$2"
   local rip_name="l2ext-auto-${ip##*.}"
   local rip_response rip_id
 
@@ -240,89 +459,130 @@ reserve_vmware_ip() {
     return 1
   fi
 
-  # Bind to VNI
-  vpc_api PUT "/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips/${rip_id}" >/dev/null
-  log "Reserved and bound ${ip} (${rip_name}, id=${rip_id})"
+  vpc_api PUT "/v1/virtual_network_interfaces/${vni_id}/ips/${rip_id}" >/dev/null
+  log "Reserved and bound ${ip} on VNI ${vni_id} (${rip_name}, id=${rip_id})"
+
+  # Track mapping
+  IP_VNI["$ip"]="$vni_id"
+  IP_IFACE["$ip"]="${VNI_IFACE[$vni_id]}"
   return 0
 }
 
-# Remove a reserved IP: unbind from VNI, then delete from subnet
+# Remove a reserved IP from a specific VNI
 remove_reserved_ip() {
-  local ip="$1" rip_id="$2"
+  local ip="$1" rip_id="$2" vni_id="$3"
 
-  vpc_api DELETE "/v1/virtual_network_interfaces/${SECONDARY_VNI_ID}/ips/${rip_id}" 2>/dev/null || true
+  vpc_api DELETE "/v1/virtual_network_interfaces/${vni_id}/ips/${rip_id}" 2>/dev/null || true
   vpc_api DELETE "/v1/subnets/${SUBNET_A_ID}/reserved_ips/${rip_id}" 2>/dev/null || true
-  log "Removed reserved IP ${ip} (${rip_id})"
+  log "Removed reserved IP ${ip} from VNI ${vni_id} (${rip_id})"
+
+  unset IP_VNI["$ip"]
+  unset IP_IFACE["$ip"]
 }
 
-# Add TEE+DROP iptables rules for a VMware IP (idempotent)
+# Add TEE+DROP iptables rules on the correct interface for an IP
 add_tee_drop_rules() {
-  local ip="$1"
-  iptables -t mangle -C PREROUTING -i "$SUBNET_A_IFACE" -d "$ip" -j TEE --gateway "$VMWARE_BRIDGE_IP" 2>/dev/null || \
-    iptables -t mangle -A PREROUTING -i "$SUBNET_A_IFACE" -d "$ip" -j TEE --gateway "$VMWARE_BRIDGE_IP"
-  iptables -t mangle -C PREROUTING -i "$SUBNET_A_IFACE" -d "$ip" -j DROP 2>/dev/null || \
-    iptables -t mangle -A PREROUTING -i "$SUBNET_A_IFACE" -d "$ip" -j DROP
-  log "Added TEE+DROP rules for ${ip}"
+  local ip="$1" iface="$2"
+  iptables -t mangle -C PREROUTING -i "$iface" -d "$ip" -j TEE --gateway "$VMWARE_BRIDGE_IP" 2>/dev/null || \
+    iptables -t mangle -A PREROUTING -i "$iface" -d "$ip" -j TEE --gateway "$VMWARE_BRIDGE_IP"
+  iptables -t mangle -C PREROUTING -i "$iface" -d "$ip" -j DROP 2>/dev/null || \
+    iptables -t mangle -A PREROUTING -i "$iface" -d "$ip" -j DROP
+  log "Added TEE+DROP for ${ip} on ${iface}"
 }
 
-# Remove TEE+DROP iptables rules for a VMware IP (reverse order: DROP first, then TEE)
+# Remove TEE+DROP iptables rules from the correct interface
 remove_tee_drop_rules() {
-  local ip="$1"
-  iptables -t mangle -D PREROUTING -i "$SUBNET_A_IFACE" -d "$ip" -j DROP 2>/dev/null || true
-  iptables -t mangle -D PREROUTING -i "$SUBNET_A_IFACE" -d "$ip" -j TEE --gateway "$VMWARE_BRIDGE_IP" 2>/dev/null || true
-  log "Removed TEE+DROP rules for ${ip}"
+  local ip="$1" iface="$2"
+  iptables -t mangle -D PREROUTING -i "$iface" -d "$ip" -j DROP 2>/dev/null || true
+  iptables -t mangle -D PREROUTING -i "$iface" -d "$ip" -j TEE --gateway "$VMWARE_BRIDGE_IP" 2>/dev/null || true
+  log "Removed TEE+DROP for ${ip} on ${iface}"
 }
 
-# Write auto-managed IPs to state file (atomic via temp + mv)
+# Write auto-managed IP state (IP:VNI_ID:IFACE per line)
 save_vmware_state() {
-  local ips="$1"
-  local tmp="${STATE_FILE}.tmp"
-  echo "$ips" > "$tmp"
-  mv -f "$tmp" "$STATE_FILE"
+  local tmp="${VMWARE_STATE_FILE}.tmp"
+  : > "$tmp"
+  for ip in "${!IP_VNI[@]}"; do
+    echo "${ip}:${IP_VNI[$ip]}:${IP_IFACE[$ip]}" >> "$tmp"
+  done
+  mv -f "$tmp" "$VMWARE_STATE_FILE"
 }
 
-# Reconcile VMware VNI reserved IPs and TEE+DROP rules
+# Load IP-to-VNI mappings from state file (for boot persistence)
+load_vmware_state() {
+  [[ -f "$VMWARE_STATE_FILE" ]] || return
+  while IFS=: read -r ip vni_id iface; do
+    [[ -z "$ip" ]] && continue
+    if [[ -z "$vni_id" ]]; then
+      # Backward-compatible: old format (IP only) — assume first VNI
+      vni_id="${VNI_IDS[0]:-}"
+      iface="${VNI_IFACE[$vni_id]:-}"
+    fi
+    if [[ -n "$vni_id" && -n "$iface" ]]; then
+      IP_VNI["$ip"]="$vni_id"
+      IP_IFACE["$ip"]="$iface"
+    fi
+  done < "$VMWARE_STATE_FILE"
+}
+
+# Reconcile VMware VNI reserved IPs and TEE+DROP rules across all VNIs
 reconcile_vmware_ips() {
   local vpc_ips="$1"
 
   local candidates
   candidates=$(get_vmware_candidate_ips "$vpc_ips")
 
-  local current_vni_raw
-  current_vni_raw=$(get_current_vni_ips) || return
+  local all_vni_ips
+  all_vni_ips=$(get_all_vni_ips) || return
 
-  # Build list of auto-managed IPs (exclude static reservations)
+  # Build list of auto-managed IPs from all VNIs (exclude static and VPC VSI IPs)
   local current_auto_ips=""
-  while IFS=$'\t' read -r addr rid; do
+  while IFS=$'\t' read -r addr rip_id vni_id; do
     [[ -z "$addr" ]] && continue
     echo "$STATIC_RESERVED_IPS" | grep -qw "$addr" && continue
-    # Skip VPC VSI IPs (they have VNI reservations too, as the primary IP)
     echo "$vpc_ips" | grep -qx "$addr" && continue
     current_auto_ips="${current_auto_ips}${current_auto_ips:+$'\n'}${addr}"
-  done <<< "$current_vni_raw"
+    # Update IP-to-VNI mapping from API truth
+    IP_VNI["$addr"]="$vni_id"
+    IP_IFACE["$addr"]="${VNI_IFACE[$vni_id]:-}"
+  done <<< "$all_vni_ips"
 
-  # Count total VNI IPs
-  local total_vni_count
-  total_vni_count=$(echo "$current_vni_raw" | grep -c . 2>/dev/null || echo 0)
-
-  # ADD: candidates not yet reserved on VNI
-  local added=0 newly_reserved=""
+  # ADD: candidates not yet reserved on any VNI
+  local added=0
   while IFS= read -r ip; do
     [[ -z "$ip" ]] && continue
     if ! echo "$current_auto_ips" | grep -qx "$ip"; then
-      if [[ "$total_vni_count" -ge "$MAX_VNI_SECONDARY_IPS" ]]; then
-        log "WARNING: VNI IP limit reached (${total_vni_count}/${MAX_VNI_SECONDARY_IPS}) — cannot reserve ${ip}"
+      # Find a VNI with capacity
+      local target
+      target=$(get_vni_with_capacity) || target=""
+
+      # No capacity — try creating a new VNI
+      if [[ -z "$target" ]]; then
+        if [[ ${#VNI_IDS[@]} -lt "$MAX_SUBNET_A_VNIS" ]]; then
+          if create_and_attach_vni; then
+            local new_vni="${VNI_IDS[-1]}"
+            target="${new_vni}:${VNI_IFACE[$new_vni]}"
+          fi
+        else
+          log "WARNING: All VNI slots exhausted (${#VNI_IDS[@]}/${MAX_SUBNET_A_VNIS}) — cannot reserve ${ip}"
+          continue
+        fi
+      fi
+
+      if [[ -z "$target" ]]; then
+        log "WARNING: No VNI available for ${ip}"
         continue
       fi
-      if reserve_vmware_ip "$ip"; then
-        add_tee_drop_rules "$ip"
-        total_vni_count=$((total_vni_count + 1))
+
+      local target_vni="${target%%:*}"
+      local target_iface="${target##*:}"
+
+      if reserve_vmware_ip "$ip" "$target_vni"; then
+        add_tee_drop_rules "$ip" "$target_iface"
         added=$((added + 1))
-        newly_reserved="${newly_reserved}${newly_reserved:+$'\n'}${ip}"
         STALE_COUNTERS["$ip"]=0
       fi
     else
-      # IP exists and is still a candidate — reset stale counter
       STALE_COUNTERS["$ip"]=0
     fi
   done <<< "$candidates"
@@ -334,11 +594,13 @@ reconcile_vmware_ips() {
     if ! echo "$candidates" | grep -qx "$ip"; then
       STALE_COUNTERS["$ip"]=$(( ${STALE_COUNTERS["$ip"]:-0} + 1 ))
       if [[ "${STALE_COUNTERS["$ip"]}" -ge "$STALE_CYCLES_BEFORE_CLEANUP" ]]; then
-        local rip_id
-        rip_id=$(echo "$current_vni_raw" | awk -F'\t' -v addr="$ip" '$1==addr {print $2}')
-        if [[ -n "$rip_id" ]]; then
-          remove_tee_drop_rules "$ip"
-          remove_reserved_ip "$ip" "$rip_id"
+        local rip_id vni_id iface
+        vni_id="${IP_VNI[$ip]:-}"
+        iface="${IP_IFACE[$ip]:-}"
+        rip_id=$(echo "$all_vni_ips" | awk -F'\t' -v addr="$ip" '$1==addr {print $2}')
+        if [[ -n "$rip_id" && -n "$vni_id" && -n "$iface" ]]; then
+          remove_tee_drop_rules "$ip" "$iface"
+          remove_reserved_ip "$ip" "$rip_id" "$vni_id"
           removed=$((removed + 1))
           unset STALE_COUNTERS["$ip"]
         fi
@@ -349,26 +611,10 @@ reconcile_vmware_ips() {
   done <<< "$current_auto_ips"
 
   if [[ "$added" -gt 0 || "$removed" -gt 0 ]]; then
-    log "VMware IPs reconciled: +${added} -${removed} (${total_vni_count} VNI IPs total)"
+    log "VMware IPs reconciled: +${added} -${removed} (${#IP_VNI[@]} managed across ${#VNI_IDS[@]} VNIs)"
   fi
 
-  # Update state file with current auto-managed IPs (for boot persistence).
-  # Include: existing auto-managed IPs still active or in stale grace period,
-  # plus newly reserved IPs. Excludes IPs where reservation failed.
-  local final_auto_ips=""
-  while IFS= read -r ip; do
-    [[ -z "$ip" ]] && continue
-    # Keep IPs that are candidates OR still within stale grace period
-    if echo "$candidates" | grep -qx "$ip" || [[ -n "${STALE_COUNTERS[$ip]:-}" ]]; then
-      final_auto_ips="${final_auto_ips}${final_auto_ips:+$'\n'}${ip}"
-    fi
-  done <<< "$current_auto_ips"
-  # Add only IPs that were successfully reserved this cycle
-  while IFS= read -r ip; do
-    [[ -z "$ip" ]] && continue
-    final_auto_ips="${final_auto_ips}${final_auto_ips:+$'\n'}${ip}"
-  done <<< "$newly_reserved"
-  save_vmware_state "$final_auto_ips"
+  save_vmware_state
 }
 
 # ── Combined reconciliation ──
@@ -382,8 +628,7 @@ reconcile_all() {
 
   reconcile_routes "$desired_vpc_ips"
 
-  # VMware IP management (only if VNI config is present)
-  if [[ -n "${SECONDARY_VNI_ID:-}" ]]; then
+  if [[ ${#VNI_IDS[@]} -gt 0 ]]; then
     reconcile_vmware_ips "$desired_vpc_ips"
   fi
 }
@@ -406,32 +651,49 @@ main() {
     fi
   done
 
-  # Set defaults for optional VMware IP management config
+  # Defaults for optional config
   BRIDGE_IFACE="${BRIDGE_IFACE:-br0}"
   VMWARE_BRIDGE_IP="${VMWARE_BRIDGE_IP:-192.168.10.253}"
   BRIDGE_OVERLAY_IP="${BRIDGE_OVERLAY_IP:-192.168.10.254}"
   MAX_VNI_SECONDARY_IPS="${MAX_VNI_SECONDARY_IPS:-7}"
   STATIC_RESERVED_IPS="${STATIC_RESERVED_IPS:-192.168.10.253 192.168.10.254}"
   STALE_CYCLES_BEFORE_CLEANUP="${STALE_CYCLES_BEFORE_CLEANUP:-5}"
+  MAX_SUBNET_A_VNIS="${MAX_SUBNET_A_VNIS:-4}"
+  SG_ID="${SG_ID:-}"
+  RESOURCE_GROUP_ID="${RESOURCE_GROUP_ID:-}"
 
-  # Auto-detect the VNI primary IP from the Subnet A interface and add to exclusions.
-  # This IP is assigned by VPC when the VNI is created — it must never be removed.
-  local vni_primary_ip
-  vni_primary_ip=$(ip -4 addr show "$SUBNET_A_IFACE" 2>/dev/null | awk '/inet / {split($2,a,"/"); print a[1]}')
-  if [[ -n "$vni_primary_ip" ]]; then
-    STATIC_RESERVED_IPS="${STATIC_RESERVED_IPS} ${vni_primary_ip}"
-    log "VNI primary IP detected: ${vni_primary_ip} (added to exclusions)"
-  fi
-
-  # Ensure state directory exists
   mkdir -p "$STATE_DIR"
 
-  local vmware_msg=""
-  if [[ -n "${SECONDARY_VNI_ID:-}" ]]; then
-    vmware_msg=", vmware-ip-mgmt=enabled, vni=${SECONDARY_VNI_ID}"
+  # Load or initialize VNI list
+  load_vni_list
+
+  # Get instance ID for VNI creation (from metadata service — requires instance identity token)
+  local meta_token
+  meta_token=$(get_instance_token)
+  if [[ -n "$meta_token" ]]; then
+    INSTANCE_ID=$(curl -sf "http://169.254.169.254/metadata/v1/instance?version=2022-08-08" \
+      -H "Metadata-Flavor: ibm" \
+      -H "Authorization: Bearer ${meta_token}" | jq -r '.id // empty' 2>/dev/null)
+  fi
+  if [[ -z "${INSTANCE_ID:-}" ]]; then
+    log "WARNING: Could not get instance ID from metadata — VNI auto-creation disabled"
+  else
+    log "Instance ID: ${INSTANCE_ID}"
   fi
 
-  log "Starting (subnet=${SUBNET_A_ID}, iface=${SUBNET_A_IFACE}, interval=${POLL_INTERVAL}s${vmware_msg})"
+  log "Starting (subnet=${SUBNET_A_ID}, iface=${SUBNET_A_IFACE}, interval=${POLL_INTERVAL}s, vnis=${#VNI_IDS[@]})"
+
+  # Re-map VNI interfaces (handles name changes across reboots)
+  if ensure_iam_token; then
+    remap_vni_interfaces
+  fi
+
+  # Exclude VNI primary IPs and prepare interfaces
+  exclude_vni_primary_ips
+  prepare_vni_interfaces
+
+  # Load persisted IP-to-VNI mappings
+  load_vmware_state
 
   # Immediate first reconciliation
   if ensure_iam_token; then

@@ -2,10 +2,12 @@
     <h3>Discovered VMware VMs</h3>
     {% if vni.vmware_ips %}
     <table>
-        <tr><th>VMware IP</th><th>Status</th></tr>
-        {% for ip in vni.vmware_ips %}
+        <tr><th>VMware IP</th><th>VNI</th><th>Interface</th><th>Status</th></tr>
+        {% for vm in vni.vmware_ips %}
         <tr>
-            <td><code>{{ ip }}</code></td>
+            <td><code>{{ vm.ip }}</code></td>
+            <td><code>{{ vm.vni_id[:13] if vm.vni_id else 'legacy' }}...</code></td>
+            <td><code>{{ vm.interface or 'n/a' }}</code></td>
             <td><span class="dot dot-healthy"></span> managed</td>
         </tr>
         {% endfor %}
@@ -17,48 +19,48 @@
 </div>
 
 <div class="system-section">
-    <h3>Secondary VNI</h3>
+    <h3>Subnet A VNIs ({{ vni.vni_count }}/{{ vni.max_subnet_a_vnis }})</h3>
+    {% if vni.vni_list %}
     <table>
-        <tr><th>Property</th><th>Value</th></tr>
-        <tr><td>Interface</td><td><code>{{ vni.vni_interface }}</code></td></tr>
-        <tr><td>VNI ID</td><td><code>{{ vni.vni_id }}</code></td></tr>
+        <tr><th>Interface</th><th>VNI ID</th><th>IPs on Interface</th><th>VMware IPs</th></tr>
+        {% for v in vni.vni_list %}
         <tr>
-            <td>IPs on interface</td>
+            <td><code>{{ v.interface }}</code></td>
+            <td><code>{{ v.id[:13] }}...</code></td>
             <td>
-                {% for ip in vni.vni_ips %}
+                {% for ip in v.ips %}
                     <code>{{ ip }}</code>{% if not loop.last %}, {% endif %}
                 {% endfor %}
             </td>
+            <td>{{ v.ip_count }}</td>
         </tr>
-        <tr><td>Max secondary IPs</td><td>{{ vni.max_secondary_ips }}</td></tr>
-        {% if vni.static_reserved %}
-        <tr>
-            <td>Static reserved</td>
-            <td>
-                {% for ip in vni.static_reserved %}
-                    <code>{{ ip }}</code>{% if not loop.last %}, {% endif %}
-                {% endfor %}
-            </td>
-        </tr>
-        {% endif %}
+        {% endfor %}
     </table>
+    <p class="muted">Max {{ vni.max_secondary_ips }} IPs per VNI. New VNIs auto-created when capacity exhausted.</p>
+    {% else %}
+    <p class="muted">No VNI list found. Daemon may not have initialized yet.</p>
+    {% endif %}
+    {% if vni.static_reserved %}
+    <p class="muted">Static reserved: {% for ip in vni.static_reserved %}<code>{{ ip }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% endif %}
 </div>
 
 <div class="system-section">
     <h3>TEE+DROP Rules</h3>
     {% if vni.tee_rules %}
     <table>
-        <tr><th>Destination</th><th>Gateway</th><th>Packets</th><th>Bytes</th></tr>
+        <tr><th>Destination</th><th>Interface</th><th>Gateway</th><th>Packets</th><th>Bytes</th></tr>
         {% for rule in vni.tee_rules %}
         <tr>
             <td><code>{{ rule.dest_ip }}</code></td>
+            <td><code>{{ rule.interface }}</code></td>
             <td><code>{{ rule.gateway }}</code></td>
             <td>{{ rule.packets }}</td>
             <td>{{ rule.bytes }}</td>
         </tr>
         {% endfor %}
     </table>
-    <p class="muted">TEE copies inbound packets to the VMware bridge IP; DROP prevents local delivery.</p>
+    <p class="muted">TEE copies inbound packets to the VMware bridge IP; DROP prevents local delivery. Each rule targets the VNI interface that owns the reserved IP.</p>
     {% else %}
     <p class="muted">No TEE+DROP rules configured.</p>
     {% endif %}
