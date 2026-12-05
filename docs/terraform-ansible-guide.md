@@ -1,8 +1,31 @@
-# Terraform + Ansible Deployment Guide
+# Deploy a stretched L2 network with Terraform and Ansible
 
-This guide covers deploying the L2 unicast stretched network using Terraform and Ansible instead of the numbered bash scripts. Both approaches produce the same result — the Terraform/Ansible path provides declarative infrastructure management, automatic dependency ordering, and `terraform destroy` for clean teardown.
+Deploy the stretched L2 network between VMware and IBM Cloud VPC with Terraform and Ansible, as an alternative to the numbered bash scripts.
 
-## Prerequisites
+By the end of this guide you will have:
+
+- All VPC, Transit Gateway, NSX and vSphere resources created by one Terraform apply.
+- WireGuard, the VXLAN bridge and the route daemon configured on both sides by Ansible.
+- The same environment as the bash-script tutorial, removable with `make destroy`.
+
+![Stretched network between VMware and IBM Cloud VPC](images/tutorial-stretched-network.drawio.svg)
+
+[Download the diagram](images/tutorial-stretched-network.drawio.svg). Bold items are what this guide creates. Grey items already exist. Key: 1 the L2 VPN VSI bridges Subnet B; 2 WireGuard and VXLAN cross the Transit Gateway; 3 the L2 VPN Host joins the NSX segment; 4 test VSIs and VMs share 192.168.10.0/24.
+
+Both approaches produce the same result. The Terraform and Ansible path adds declarative infrastructure management and automatic dependency ordering.
+
+## Terms used in this guide
+
+- **Terraform:** a tool that creates infrastructure from declared resources and keeps its state.
+- **Ansible:** a tool that configures hosts over SSH from playbooks.
+- **L2 VPN VSI:** the VPC virtual server instance that bridges VPC Subnet B to the tunnel.
+- **Transit Gateway:** the IBM Cloud service that connects the VPC to the VMware network.
+- **NSX T0 gateway:** the VMware NSX router that connects to the IBM Cloud private and public networks.
+- **SNAT:** source network address translation, used here so workload VMs can reach the IBM Cloud private network.
+- **Route daemon:** a service on the L2 VPN VSI that reserves VMware IP addresses in the VPC.
+
+## Before you begin
+
 
 ### Tools
 
@@ -53,9 +76,7 @@ curl -sk "${NSX_URL}/policy/api/v1/infra/tier-0s/T0-workload-vcsvsan/nat/USER/na
   -H "Authorization: Basic $NSX_AUTH" | jq '[.results[] | select(.action=="SNAT") | .translated_network] | unique'
 ```
 
-## Configuration
-
-### Step 1: Set credentials
+## Step 1: Set credentials
 
 Terraform reads credentials from environment variables prefixed with `TF_VAR_`. The easiest approach is to create a wrapper script that maps your existing `.env` values:
 
@@ -84,7 +105,7 @@ Source it before running any Terraform or Make commands:
 source terraform/env.sh
 ```
 
-### Step 2: Set T0 SNAT variables
+## Step 2: Set T0 SNAT variables
 
 Edit `terraform/terraform.tfvars` and uncomment the last two lines with your discovered values:
 
@@ -93,7 +114,7 @@ nsx_t0_private_uplink_ip = "10.85.32.68"      # your T0 private uplink IP
 nsx_t0_public_snat_ip    = "158.177.127.5"     # your dedicated public SNAT IP
 ```
 
-### Step 3: Review defaults
+## Step 3: Review defaults
 
 All tuneable parameters are in `terraform/terraform.tfvars`. The defaults match the current bash script configuration (`scripts/build/00-vpc.conf`). Review and adjust if needed:
 
@@ -110,9 +131,7 @@ All tuneable parameters are in `terraform/terraform.tfvars`. The defaults match 
 | `vmware_vm_b_ip` | `192.168.10.60` | Workload VM B IP |
 | `nsx_t0_gateway` | `T0-workload-vcsvsan` | Existing T0 gateway name |
 
-## Deployment
-
-### Quick start (single command)
+## Quick start: one command
 
 ```bash
 source terraform/env.sh
@@ -124,9 +143,11 @@ This runs three phases:
 2. `gen-inventory.sh` — generates Ansible inventory from Terraform outputs
 3. `ansible-playbook site.yml` — configures WireGuard, VXLAN, bridge on all hosts (~10 min)
 
-### Step-by-step (recommended for first run)
+## Run it step by step
 
-#### 1. Initialise Terraform
+For a first run, work through Steps 4 to 9 so you can check each stage.
+
+## Step 4: Initialise Terraform
 
 ```bash
 source terraform/env.sh
@@ -135,7 +156,7 @@ make init
 
 Downloads the IBM Cloud, NSX-T, vSphere, WireGuard, and TLS providers.
 
-#### 2. Review the plan
+## Step 5: Review the plan
 
 ```bash
 make plan
@@ -146,7 +167,7 @@ Shows what Terraform will create (~40 resources). Check for errors — common is
 - T0 gateway not found → check `nsx_t0_gateway` in `terraform.tfvars`
 - TGW not found → check `tgw_name` in `terraform.tfvars`
 
-#### 3. Provision infrastructure
+## Step 6: Provision infrastructure
 
 ```bash
 make apply-infra
@@ -163,7 +184,7 @@ Ansible inventory generated:
   Test VSI 2: 192.168.10.6
 ```
 
-#### 4. Verify SSH access
+## Step 7: Verify SSH access
 
 Before running Ansible, confirm you can reach the L2 VPN VSI:
 
@@ -171,13 +192,13 @@ Before running Ansible, confirm you can reach the L2 VPN VSI:
 ssh -i state/tf_l2ext_key -o StrictHostKeyChecking=no ubuntu@<L2VPN_IP> hostname
 ```
 
-The IP is shown in the inventory output above, or run:
+The IP is shown in the inventory output from Step 6, or run:
 
 ```bash
 terraform -chdir=terraform output l2vpn_private_ip
 ```
 
-#### 5. Configure hosts
+## Step 8: Configure hosts
 
 ```bash
 make apply-config
@@ -191,9 +212,9 @@ Runs the Ansible playbooks:
 
 Note: Play 1 will briefly lose SSH connectivity when the bridge is formed (ens3 joins br0). Ansible handles this automatically with `async` + `wait_for_connection`.
 
-#### 6. Test
+## Step 9: Run the tests
 
-Run the existing test suite:
+Run the test suite from the bash-script tutorial:
 
 ```bash
 bash scripts/test/run-all.sh
@@ -205,7 +226,7 @@ Or with migration tests:
 bash scripts/test/run-all.sh --with-migration
 ```
 
-## Teardown
+## Clean up
 
 ### Full teardown
 
