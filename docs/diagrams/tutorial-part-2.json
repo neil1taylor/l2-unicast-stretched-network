@@ -1,0 +1,107 @@
+{
+ "title": "Steps 7 to 12: connect and test the stretched network",
+ "frames": [
+  {
+   "id": "vpc",
+   "type": "vpc",
+   "label": "IBM Cloud VPC",
+   "x": 40,
+   "y": 150,
+   "w": 560,
+   "h": 520
+  },
+  {
+   "id": "vmw",
+   "type": "enterprise",
+   "label": "VMware on-premises",
+   "x": 860,
+   "y": 150,
+   "w": 420,
+   "h": 520,
+   "color": "#8D8D8D",
+   "muted": true
+  }
+ ],
+ "nodes": [
+  {
+   "id": "tp",
+   "icon": "IdentityAccessManagement",
+   "label": "Trusted profile",
+   "x": 100,
+   "y": 250,
+   "new": true,
+   "callout": 1
+  },
+  {
+   "id": "rt",
+   "icon": "Router",
+   "label": "Egress custom route\n0.0.0.0/0 to L2 VPN VSI",
+   "x": 330,
+   "y": 250,
+   "new": true,
+   "callout": 2
+  },
+  {
+   "id": "tv",
+   "icon": "VirtualServer",
+   "label": "Test VSIs\n192.168.10.0/24",
+   "x": 100,
+   "y": 460,
+   "new": true,
+   "callout": 3
+  },
+  {
+   "id": "l2",
+   "icon": "VirtualServer",
+   "label": "L2 VPN VSI\nbridge and route daemon",
+   "x": 330,
+   "y": 460,
+   "new": true,
+   "callout": 4
+  },
+  {
+   "id": "tgw",
+   "icon": "TransitGateway",
+   "label": "Transit Gateway\ntgw-de",
+   "x": 720,
+   "y": 460,
+   "muted": true
+  },
+  {
+   "id": "host",
+   "icon": "VirtualServer",
+   "label": "L2 VPN Host\ntunnel",
+   "x": 1000,
+   "y": 460,
+   "new": true,
+   "callout": 5
+  }
+ ],
+ "edges": [
+  {
+   "from": "tv",
+   "to": "l2",
+   "label": "VPC fabric"
+  },
+  {
+   "from": "l2",
+   "to": "tgw",
+   "label": "WireGuard"
+  },
+  {
+   "from": "tgw",
+   "to": "host"
+  }
+ ],
+ "legend": [
+  "Bold: built in steps 7 to 12; grey: exists already",
+  "1  Step 7: trusted profile for the route daemon",
+  "2  Step 8: egress custom route on Subnet A",
+  "3  Step 9: test VSIs on Subnet A",
+  "4  Step 10: L2 VPN VSI configured",
+  "5  Step 11: VMware tunnel configured; step 12 runs the tests"
+ ],
+ "legend_width": 560,
+ "width": 1320,
+ "height": 990
+}

@@ -1,6 +1,10 @@
 # L2 Unicast Stretched Network: VMware to IBM Cloud VPC
 
-Migrate VMs one-by-one from VMware on-premises to IBM Cloud VPC while retaining their IP addresses.
+Migrate VMs one at a time from VMware on-premises to IBM Cloud VPC and keep their IP addresses, using a unicast-only stretched layer 2 network.
+
+![Diagram: the L2 VPN VSI in VPC and the L2 VPN Host in VMware are joined by a WireGuard tunnel through the Transit Gateway, so VSIs and VMs share 192.168.10.0/24.](docs/images/design.drawio.svg)
+
+[Download the diagram](docs/images/design.drawio.svg) to edit it in draw.io. Bold names are the components that this project builds; grey is the Transit Gateway.
 
 ## Why
 

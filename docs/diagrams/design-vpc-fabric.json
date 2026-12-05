@@ -1,0 +1,106 @@
+{
+ "title": "Same-subnet traffic in the VPC fabric",
+ "frames": [
+  {
+   "id": "vpc",
+   "type": "vpc",
+   "label": "IBM Cloud VPC, Subnet A 192.168.10.0/24",
+   "x": 40,
+   "y": 180,
+   "w": 800,
+   "h": 420
+  },
+  {
+   "id": "vmw",
+   "type": "enterprise",
+   "label": "VMware on-premises",
+   "x": 900,
+   "y": 180,
+   "w": 340,
+   "h": 420,
+   "color": "#8D8D8D",
+   "muted": true
+  }
+ ],
+ "nodes": [
+  {
+   "id": "src",
+   "icon": "VirtualServer",
+   "label": "test-vsi-1\n192.168.10.5",
+   "x": 100,
+   "y": 250,
+   "new": true,
+   "callout": 1
+  },
+  {
+   "id": "fab",
+   "icon": "Router",
+   "label": "VPC fabric\nproxy-ARP, L2 switching",
+   "x": 330,
+   "y": 250
+  },
+  {
+   "id": "vni",
+   "icon": "VirtualServer",
+   "label": "L2 VPN VSI\nSubnet A VNI ens9",
+   "x": 560,
+   "y": 450,
+   "new": true,
+   "callout": 2
+  },
+  {
+   "id": "br",
+   "icon": "VirtualServer",
+   "label": "br0 and vxlan0\nTEE + DROP",
+   "x": 720,
+   "y": 450,
+   "new": true,
+   "callout": 3
+  },
+  {
+   "id": "vm",
+   "icon": "VirtualServer",
+   "label": "VM-A\n192.168.10.50",
+   "x": 1030,
+   "y": 450
+  }
+ ],
+ "edges": [
+  {
+   "from": "src",
+   "to": "fab",
+   "label": "ARP and packet for .50"
+  },
+  {
+   "from": "fab",
+   "to": "vni",
+   "label": "delivered to owning VNI",
+   "exit": "right",
+   "entry": "top",
+   "waypoints": [
+    [
+     584,
+     274
+    ]
+   ]
+  },
+  {
+   "from": "vni",
+   "to": "br"
+  },
+  {
+   "from": "br",
+   "to": "vm",
+   "label": "tunnel"
+  }
+ ],
+ "legend": [
+  "Bold: the path for one packet to a VMware VM",
+  "1  The sender asks for 192.168.10.50 and the fabric answers",
+  "2  The fabric delivers the packet to the VNI that owns the address",
+  "3  TEE copies the packet to the bridge and DROP discards the local copy"
+ ],
+ "legend_width": 560,
+ "width": 1280,
+ "height": 640
+}

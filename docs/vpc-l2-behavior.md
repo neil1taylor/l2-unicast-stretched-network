@@ -1,5 +1,11 @@
 # IBM Cloud VPC L2 Behavior — Empirical Test Results
 
+Measured behaviour of the IBM Cloud VPC fabric for ARP, broadcast, multicast, VLAN tags, IP spoofing and TTL between two VSIs in one subnet.
+
+![Diagram: l2test-vsi-1 and l2test-vsi-2 in one VPC subnet exchange ARP and IP packets through the VPC fabric, which answers ARP itself, does not broadcast and does not decrement the TTL.](images/vpc-l2-behavior.drawio.svg)
+
+[Download the diagram](images/vpc-l2-behavior.drawio.svg) to edit it in draw.io. Bold names are the two test VSIs. The numbers match the key in the diagram: 1 is the sender and 2 is the receiver.
+
 ## Summary
 
 IBM Cloud VPC is **not a traditional Layer 2 network**, but it is also **not purely Layer 3**. Systematic testing between two VSIs on the same subnet reveals a hybrid fabric: ARP is proxy-answered (no broadcast), multicast and broadcast are suppressed, raw L2 frames with non-IP ethertypes are dropped, and VLAN tags are stripped. However, intra-subnet traffic is **switched without TTL decrement**, behaving like L2 at the IP forwarding level. The fabric enforces strict source IP/MAC validation and requires API-level IP reservation before it will proxy-ARP or deliver traffic for secondary addresses.
@@ -19,7 +25,7 @@ IBM Cloud VPC is **not a traditional Layer 2 network**, but it is also **not pur
 
 ## Results by Category
 
-### 01: ARP Proxy Behavior
+## 01: ARP Proxy Behavior
 
 | Test | Expected | Actual | Result |
 |------|----------|--------|--------|
@@ -29,7 +35,7 @@ IBM Cloud VPC is **not a traditional Layer 2 network**, but it is also **not pur
 
 **Key finding:** The fabric intercepts all ARP requests and responds on behalf of the target. The target VSI never sees the ARP request. The reply contains the target's real NIC MAC (not a synthetic MAC), and response time is sub-millisecond — consistent with a local proxy, not a network round-trip.
 
-### 02: Broadcast Suppression
+## 02: Broadcast Suppression
 
 | Test | Expected | Actual | Result |
 |------|----------|--------|--------|
@@ -39,7 +45,7 @@ IBM Cloud VPC is **not a traditional Layer 2 network**, but it is also **not pur
 
 **Key finding:** There is no broadcast domain. UDP broadcasts, directed subnet broadcasts, and ICMP broadcast pings are all silently dropped by the fabric. No broadcast traffic reaches other VSIs.
 
-### 03: Multicast Suppression
+## 03: Multicast Suppression
 
 | Test | Expected | Actual | Result |
 |------|----------|--------|--------|
@@ -48,7 +54,7 @@ IBM Cloud VPC is **not a traditional Layer 2 network**, but it is also **not pur
 
 **Key finding:** Multicast is not delivered, even when the receiving VSI has explicitly joined the multicast group via IGMP. The fabric does not support IP multicast between VSIs.
 
-### 04: Gratuitous ARP Propagation
+## 04: Gratuitous ARP Propagation
 
 | Test | Expected | Actual | Result |
 |------|----------|--------|--------|
@@ -57,7 +63,7 @@ IBM Cloud VPC is **not a traditional Layer 2 network**, but it is also **not pur
 
 **Key finding:** Gratuitous ARP (broadcast ARP reply) is never flooded to other VSIs. GARP has no effect on remote ARP caches because it never leaves the sending VSI. This means MAC mobility events (e.g., VM migration) cannot be signalled via standard L2 GARP mechanisms within VPC.
 
-### 05: Raw L2 / Custom Ethertype
+## 05: Raw L2 / Custom Ethertype
 
 | Test | Expected | Actual | Result |
 |------|----------|--------|--------|
@@ -66,7 +72,7 @@ IBM Cloud VPC is **not a traditional Layer 2 network**, but it is also **not pur
 
 **Key finding:** The fabric only forwards IP (ethertype 0x0800) and ARP (0x0806) frames. Raw Ethernet frames with other ethertypes are silently dropped, even when addressed to the correct destination MAC. The fabric is not a transparent L2 bridge.
 
-### 06: Secondary IPs (Guest-Only, No API)
+## 06: Secondary IPs (Guest-Only, No API)
 
 | Test | Expected | Actual | Result |
 |------|----------|--------|--------|
@@ -77,7 +83,7 @@ IBM Cloud VPC is **not a traditional Layer 2 network**, but it is also **not pur
 
 **Key finding:** Configuring an IP address in the guest OS is insufficient for communication. The fabric will not proxy-ARP for addresses that are not reserved via the VPC API, regardless of `allow_ip_spoofing`. Even outbound traffic from an unreserved IP fails — the fabric validates the source IP against the VNI's known IP bindings. `allow_ip_spoofing` alone does not bypass this for unreserved IPs.
 
-### 07: Secondary IPs (API-Reserved)
+## 07: Secondary IPs (API-Reserved)
 
 | Test | Expected | Actual | Result |
 |------|----------|--------|--------|
@@ -95,7 +101,7 @@ The **kernel** is what rejects the packet — without the IP configured as a loc
 
 This contradicts the earlier theory in design.md that the fabric uses "hypervisor introspection" or "virtio control virtqueue" to detect guest IP configuration. The fabric's delivery decision is based purely on the API reservation. The observed "doesn't work without IP configured" behavior is a **kernel-level drop, not a fabric-level block**. The tcpdump evidence (packets visible on ens3) proves the fabric delivered successfully.
 
-### 08: MAC Address Validation
+## 08: MAC Address Validation
 
 | Test | Expected | Actual | Result |
 |------|----------|--------|--------|
@@ -105,7 +111,7 @@ This contradicts the earlier theory in design.md that the fabric uses "hyperviso
 
 **Key finding:** The fabric validates source MAC addresses and drops frames with spoofed MACs. Critically, `allow_ip_spoofing` does **not** relax MAC validation — it only affects source IP validation. Frames with a non-matching source MAC are dropped regardless of the `allow_ip_spoofing` setting. The name `allow_ip_spoofing` is accurate — it permits source IP spoofing only, not MAC spoofing.
 
-### 09: 802.1Q VLAN Tagging
+## 09: 802.1Q VLAN Tagging
 
 | Test | Expected | Actual | Result |
 |------|----------|--------|--------|
@@ -114,7 +120,7 @@ This contradicts the earlier theory in design.md that the fabric uses "hyperviso
 
 **Key finding:** The fabric strips or drops 802.1Q VLAN tags. VLAN sub-interfaces can be created and come UP in the guest OS, but tagged frames are not forwarded between VSIs. The fabric only handles untagged frames.
 
-### 10: IP Spoofing Flag Effects
+## 10: IP Spoofing Flag Effects
 
 | Test | Expected | Actual | Result |
 |------|----------|--------|--------|
@@ -124,7 +130,7 @@ This contradicts the earlier theory in design.md that the fabric uses "hyperviso
 
 **Key finding:** `allow_ip_spoofing=true` permits a VSI to send packets with source IPs other than its primary assigned IP, and the fabric delivers the reply. However, this only works when the secondary IP is configured in the guest (so the kernel can accept the return traffic). This is distinct from test 06 where the IP was unreserved — here the IP is on the VNI from a prior test's reservation, which may have left residual state. The `allow_ip_spoofing` flag specifically relaxes **source IP validation at egress** from the VNI.
 
-### 11: TTL / Hop Count Analysis
+## 11: TTL / Hop Count Analysis
 
 | Test | Expected | Actual | Result |
 |------|----------|--------|--------|

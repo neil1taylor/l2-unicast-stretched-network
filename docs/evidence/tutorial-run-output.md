@@ -66,3 +66,7 @@ Each block below was the "expected output" of a step. Step numbers are those on 
 [PASS]  Stage 5 PASSED: WireGuard, VXLAN, and bridge healthy
 ```
 
+
+## Part 2 diagram
+- **Statement:** steps 7 to 12 create the trusted profile, the egress custom route, the test VSIs, the L2 VPN VSI configuration and the VMware tunnel configuration.
+- **Source:** the Step 7 to 12 headings of `tutorial-part-2.md`. Layout: `docs/diagrams/tutorial-part-2.json`.
