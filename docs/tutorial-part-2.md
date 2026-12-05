@@ -2,6 +2,10 @@
 
 Create the trusted profile, routes and test VSIs, configure both tunnel ends and run the tests. Part 2 of 2; it starts at Step 7.
 
+![Diagram: steps 7 to 12 build a trusted profile, an egress custom route, test VSIs, the L2 VPN VSI configuration and the VMware tunnel, which connect through the Transit Gateway.](images/tutorial-part-2.drawio.svg)
+
+[Download the diagram](images/tutorial-part-2.drawio.svg) to edit it in draw.io. Bold names are built in steps 7 to 12; grey exists already. The numbers match the key in the diagram, which names the step for each item.
+
 By the end of the two parts you will have:
 
 - A VMware workload segment (192.168.10.0/24) stretched into an IBM Cloud VPC through a WireGuard and VXLAN tunnel.

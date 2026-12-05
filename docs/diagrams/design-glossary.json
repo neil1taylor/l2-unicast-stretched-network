@@ -1,0 +1,125 @@
+{
+ "title": "Where the glossary terms apply",
+ "frames": [
+  {
+   "id": "vpc",
+   "type": "vpc",
+   "label": "IBM Cloud VPC",
+   "x": 40,
+   "y": 150,
+   "w": 560,
+   "h": 520
+  },
+  {
+   "id": "vmw",
+   "type": "enterprise",
+   "label": "VMware on-premises",
+   "x": 860,
+   "y": 150,
+   "w": 420,
+   "h": 520,
+   "color": "#8D8D8D",
+   "muted": true
+  }
+ ],
+ "nodes": [
+  {
+   "id": "l2vsi",
+   "icon": "VirtualServer",
+   "label": "L2 VPN VSI\nbridge br0, VXLAN vxlan0,\nWireGuard wg0",
+   "x": 240,
+   "y": 240,
+   "new": true,
+   "callout": 1
+  },
+  {
+   "id": "tvsi",
+   "icon": "VirtualServer",
+   "label": "Test VSIs\nSubnet A 192.168.10.0/24",
+   "x": 240,
+   "y": 470,
+   "new": true,
+   "callout": 4
+  },
+  {
+   "id": "tgw",
+   "icon": "TransitGateway",
+   "label": "Transit Gateway\ntgw-de",
+   "x": 720,
+   "y": 240,
+   "muted": true
+  },
+  {
+   "id": "host",
+   "icon": "VirtualServer",
+   "label": "L2 VPN Host\nbridge br0, VXLAN vxlan0,\nWireGuard wg0",
+   "x": 1000,
+   "y": 240,
+   "new": true,
+   "callout": 3
+  },
+  {
+   "id": "vms",
+   "icon": "VirtualServer",
+   "label": "VMs on the NSX segment\n(gateway NSX T1 192.168.10.1)",
+   "x": 1000,
+   "y": 470,
+   "new": true
+  }
+ ],
+ "edges": [
+  {
+   "from": "l2vsi",
+   "to": "tgw",
+   "label": "2  WireGuard + VXLAN"
+  },
+  {
+   "from": "tgw",
+   "to": "host"
+  },
+  {
+   "from": "tvsi",
+   "to": "l2vsi",
+   "label": "VPC fabric (proxy-ARP)",
+   "exit": "left",
+   "entry": "left",
+   "waypoints": [
+    [
+     120,
+     494
+    ],
+    [
+     120,
+     264
+    ]
+   ]
+  },
+  {
+   "from": "host",
+   "to": "vms",
+   "label": "NSX T1 segment",
+   "exit": "right",
+   "entry": "right",
+   "waypoints": [
+    [
+     1200,
+     264
+    ],
+    [
+     1200,
+     494
+    ]
+   ]
+  }
+ ],
+ "legend": [
+  "Bold: components that run the bridge and tunnel; grey: Transit Gateway",
+  "1  Bridge, VXLAN and WireGuard terms: L2 VPN VSI",
+  "2  Tunnelling and overlay terms: the tunnel",
+  "3  Bridge, VXLAN and WireGuard terms: L2 VPN Host",
+  "4  VPC-specific terms: Subnet A and the VPC fabric"
+ ],
+ "legend_width": 560,
+ "width": 1320,
+ "height": 990
+}

@@ -1,0 +1,125 @@
+{
+ "title": "Design: a unicast layer 2 stretch from VMware to IBM Cloud VPC",
+ "frames": [
+  {
+   "id": "vpc",
+   "type": "vpc",
+   "label": "IBM Cloud VPC",
+   "x": 40,
+   "y": 150,
+   "w": 560,
+   "h": 520
+  },
+  {
+   "id": "vmw",
+   "type": "enterprise",
+   "label": "VMware on-premises",
+   "x": 860,
+   "y": 150,
+   "w": 420,
+   "h": 520,
+   "color": "#8D8D8D",
+   "muted": true
+  }
+ ],
+ "nodes": [
+  {
+   "id": "l2vsi",
+   "icon": "VirtualServer",
+   "label": "L2 VPN VSI\nbr0, wg0, vxlan0",
+   "x": 240,
+   "y": 240,
+   "new": true,
+   "callout": 1
+  },
+  {
+   "id": "tvsi",
+   "icon": "VirtualServer",
+   "label": "VSIs in VPC\nSubnet A 192.168.10.0/24",
+   "x": 240,
+   "y": 470,
+   "new": true,
+   "callout": 4
+  },
+  {
+   "id": "tgw",
+   "icon": "TransitGateway",
+   "label": "Transit Gateway\ntgw-de",
+   "x": 720,
+   "y": 240,
+   "muted": true
+  },
+  {
+   "id": "host",
+   "icon": "VirtualServer",
+   "label": "L2 VPN Host\nbr0, wg0, vxlan0",
+   "x": 1000,
+   "y": 240,
+   "new": true,
+   "callout": 3
+  },
+  {
+   "id": "vms",
+   "icon": "VirtualServer",
+   "label": "VM-A and VM-B\n192.168.10.0/24",
+   "x": 1000,
+   "y": 470,
+   "new": true
+  }
+ ],
+ "edges": [
+  {
+   "from": "l2vsi",
+   "to": "tgw",
+   "label": "2  WireGuard + VXLAN"
+  },
+  {
+   "from": "tgw",
+   "to": "host"
+  },
+  {
+   "from": "tvsi",
+   "to": "l2vsi",
+   "label": "VPC fabric",
+   "exit": "left",
+   "entry": "left",
+   "waypoints": [
+    [
+     120,
+     494
+    ],
+    [
+     120,
+     264
+    ]
+   ]
+  },
+  {
+   "from": "host",
+   "to": "vms",
+   "label": "NSX T1 segment",
+   "exit": "right",
+   "entry": "right",
+   "waypoints": [
+    [
+     1200,
+     264
+    ],
+    [
+     1200,
+     494
+    ]
+   ]
+  }
+ ],
+ "legend": [
+  "Bold: the components of the design; grey: the Transit Gateway that already exists",
+  "1  L2 VPN VSI bridges Subnet B to br0",
+  "2  WireGuard and VXLAN tunnel through the Transit Gateway",
+  "3  L2 VPN Host joins the NSX workload segment to the tunnel",
+  "4  VSIs in VPC and VMs in VMware share 192.168.10.0/24"
+ ],
+ "legend_width": 560,
+ "width": 1320,
+ "height": 990
+}
