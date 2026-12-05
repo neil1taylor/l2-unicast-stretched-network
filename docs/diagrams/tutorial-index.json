@@ -1,0 +1,109 @@
+{
+ "width": 1600,
+ "height": 800,
+ "title": "The two parts of the stretched L2 network tutorial",
+ "legend": [
+  "1 Part 1, steps 1 to 6: build the VPC side up to the L2 VPN VSI",
+  "2 Part 2, steps 7 to 12: add the routes and test VSIs, configure both tunnel ends and run the tests"
+ ],
+ "legend_width": 800,
+ "frames": [
+  {
+   "id": "vmw",
+   "type": "enterprise",
+   "label": "VMware, segment 192.168.10.0/24",
+   "x": 40,
+   "y": 200,
+   "w": 440,
+   "h": 520
+  },
+  {
+   "id": "vpc",
+   "type": "vpc",
+   "label": "IBM Cloud VPC",
+   "x": 760,
+   "y": 200,
+   "w": 800,
+   "h": 520
+  }
+ ],
+ "nodes": [
+  {
+   "id": "vm",
+   "icon": "VMwareVM",
+   "label": "VMs on the segment\n192.168.10.0/24",
+   "x": 160,
+   "y": 320
+  },
+  {
+   "id": "host",
+   "icon": "VMwareESXi",
+   "label": "L2 VPN host\ntunnel end",
+   "x": 160,
+   "y": 580,
+   "new": true,
+   "callout": 2
+  },
+  {
+   "id": "tgw",
+   "icon": "TransitGateway",
+   "label": "Transit Gateway",
+   "x": 620,
+   "y": 580,
+   "new": true,
+   "callout": 1
+  },
+  {
+   "id": "l2",
+   "icon": "VirtualServer",
+   "label": "L2 VPN VSI\nsubnet 192.168.20.0/24",
+   "x": 960,
+   "y": 580,
+   "new": true,
+   "callout": 1
+  },
+  {
+   "id": "t",
+   "icon": "VirtualServer",
+   "label": "Test VSIs\n192.168.10.5 and .6",
+   "x": 1300,
+   "y": 320,
+   "new": true,
+   "callout": 2
+  }
+ ],
+ "edges": [
+  {
+   "from": "host",
+   "to": "tgw",
+   "arrow": "both",
+   "label": "WireGuard and VXLAN",
+   "exit": "right",
+   "entry": "left"
+  },
+  {
+   "from": "tgw",
+   "to": "l2",
+   "arrow": "both",
+   "exit": "right",
+   "entry": "left"
+  },
+  {
+   "from": "l2",
+   "to": "t",
+   "arrow": "both",
+   "exit": "right",
+   "entry": "left",
+   "waypoints": [
+    [
+     1180,
+     604
+    ],
+    [
+     1180,
+     344
+    ]
+   ]
+  }
+ ]
+}
