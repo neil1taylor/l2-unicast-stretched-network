@@ -1,5 +1,7 @@
 # Design a unicast layer 2 stretch from VMware to VPC
 
+<!-- evidence: none -->
+
 Design of a layer 2 network that VMware extends into IBM Cloud VPC with a VXLAN-over-WireGuard bridge, so VMs migrate one at a time and keep their IP addresses.
 
 ![Diagram: the L2 VPN VSI in a VPC and the L2 VPN Host in VMware each run a bridge, a VXLAN interface and a WireGuard interface. The WireGuard tunnel crosses the Transit Gateway. VSIs in VPC Subnet A and VMs on the NSX segment share 192.168.10.0/24.](docs/images/design.drawio.svg)

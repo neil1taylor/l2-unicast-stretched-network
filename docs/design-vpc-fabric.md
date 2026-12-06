@@ -1,5 +1,7 @@
 # How the VPC fabric shapes the stretched network design
 
+<!-- evidence: none -->
+
 How the IBM Cloud VPC fabric handles ARP, broadcast and same-subnet traffic, and why each part of the stretched network design is needed.
 
 ![Diagram: test-vsi-1 sends an ARP request and a packet for 192.168.10.50. The VPC fabric answers and delivers the packet to the L2 VPN VSI network interface that owns the address. TEE and DROP rules copy the packet to br0 and vxlan0, which carry it through the tunnel to VM-A on VMware.](images/design-vpc-fabric.drawio.svg)
@@ -179,7 +181,7 @@ The **Linux kernel** drops the delivered packet because it has no local route fo
 
 ### Why Forwarding Cannot Work
 
-Even with `ip_forward=1`, the kernel treats traffic to a locally-owned IP as local delivery, not forwarding. If we remove the local route (`ip route del local .50 table local`), the kernel would forward — but then it no longer has a local route, and the packet is dropped by the kernel before forwarding rules apply. An `ip rule` test confirmed this: moving the `local` table lookup from priority 0 to 100 (placing a forwarding rule at priority 50) caused the kernel to forward instead of accept locally — and the packets were no longer accepted.
+Even with `ip_forward=1`, the kernel treats traffic to a locally-owned IP as local delivery, not forwarding. Removing the local route (`ip route del local .50 table local`) lets the kernel forward, but then it no longer owns the address and drops the packet before forwarding rules apply. An `ip rule` test confirmed this: moving the `local` table lookup from priority 0 to 100, which places a forwarding rule at priority 50, made the kernel forward instead of accept locally, and the packets were no longer accepted.
 
 The conclusion is an irreconcilable conflict at the **kernel level**, not the fabric level: the kernel must own the IP (local route) to accept delivery, but ownership prevents forwarding.
 

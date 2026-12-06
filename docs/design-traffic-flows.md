@@ -1,5 +1,7 @@
 # Follow traffic through the VMware to VPC stretched network
 
+<!-- evidence: none -->
+
 The six traffic flows of the stretched layer 2 network, the gateway each one uses, and how ARP suppression, migration and Transit Gateway prefix filters work.
 
 ![Diagram: a packet from VM-A on VMware passes the L2 VPN Host bridge, the WireGuard tunnel through the Transit Gateway and the L2 VPN VSI, and reaches test-vsi-1 in VPC. The reverse flow uses TEE and DROP.](images/design-traffic-flows.drawio.svg)

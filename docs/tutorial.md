@@ -1,5 +1,7 @@
 # Deploy a stretched L2 network from VMware to IBM Cloud VPC
 
+<!-- evidence: none -->
+
 Stretch one layer 2 subnet from VMware into IBM Cloud VPC with bash scripts so VMs keep their IP addresses. Part 1 of 2: build the VPC side.
 
 By the end of the two parts you will have:
@@ -9,7 +11,7 @@ By the end of the two parts you will have:
 - Two test VSIs in the VPC and two VMs in VMware that reach each other across the tunnel.
 - A passing test run for every layer of the stack.
 
-Each step tells you what it does, what to run, what to check, and what to do if it fails. This page covers steps 1 to 6; [part 2](tutorial-part-2.md) covers steps 7 to 12, cleanup and recovery. For the technical deep dive (traffic flows, VPC fabric behavior, troubleshooting), see [design.md](../design.md).
+Each step tells you what it does, what to run, what to check, and what to do if it fails. This page covers steps 1 to 6; [part 2](tutorial-part-2.md) covers steps 7 to 12, cleanup and recovery. For the technical deep dive (traffic flows, VPC fabric behavior, troubleshooting), see the design pages in the L2 stretched network guides, which are also in the repository at [design.md](https://github.com/neil1taylor/l2-unicast-stretched-network/blob/main/design.md).
 
 ![Stretched network between VMware and IBM Cloud VPC](images/tutorial-stretched-network.drawio.svg)
 
@@ -34,11 +36,20 @@ Each step tells you what it does, what to run, what to check, and what to do if 
 
 ## Before you begin
 
-Make sure you have everything ready. Missing a prerequisite mid-deployment is the most common cause of wasted time.
+### Get the scripts
 
-### Quick Check
+Every step runs a script from the public repository [neil1taylor/l2-unicast-stretched-network](https://github.com/neil1taylor/l2-unicast-stretched-network). Clone it and run every command in this tutorial from the root of the clone:
 
-Run the prereq script to validate everything at once:
+```bash
+git clone https://github.com/neil1taylor/l2-unicast-stretched-network.git
+cd l2-unicast-stretched-network
+```
+
+The scripts keep the IDs of the resources they create in `state/resources.env` in the clone, so later steps find them. The `state/` folder is git-ignored.
+
+### Quick check
+
+Run the prerequisite script to validate everything at once:
 
 ```bash
 bash scripts/build/00-check-prereqs.sh
@@ -82,7 +93,7 @@ curl -L -o /usr/local/bin/govc https://github.com/vmware/govmomi/releases/latest
 
 ### Credentials (.env file)
 
-Create a `.env` file in the project root. This file is git-ignored and must never be committed.
+Create a `.env` file in the root of the clone. The scripts read the credentials from it. The file is git-ignored and must never be committed.
 
 ```bash
 # IBM Cloud
@@ -106,18 +117,29 @@ These must already exist before you start:
 - [ ] **IBM Cloud account** with VPC infrastructure access in `eu-de` region
 - [ ] **Transit Gateway** (`tgw-de`) connecting VPC and VMware on-premises
 - [ ] **VMware environment** with NSX-T, accessible from the Transit Gateway
-- [ ] **VPN access** to VPC (for SSH to VSIs)
-- [ ] **Network segments available**: 192.168.10.0/24 (workload), 192.168.20.0/24 (VPC transit), classic VLAN 832 (10.134.159.120/29, transport)
+- [ ] **VPN access** to the VPC, so your workstation can reach 192.168.20.0/24 over SSH. This tutorial does not create the VPN
+- [ ] **Network segments available**: 192.168.10.0/24 (workload), 192.168.20.0/24 (VPC transit), and a classic VLAN with a portable subnet for the tunnel transport (the scripts were written with VLAN 832, 10.134.159.120/29)
 
 ### Configuration
 
-Review `scripts/build/00-vpc.conf` and adjust if your environment differs from the defaults (region, CIDRs, instance profiles, NSX gateway names). The defaults work for the standard `eu-de` setup.
+Open `scripts/build/00-vpc.conf`. Every script reads its settings from this file. The file ships with the values in the table, which are those of the environment the scripts were written for. Change each setting in the table that differs in your environment:
 
-Jumbo frames are enabled by default (`JUMBO_FRAMES="true"`). If your environment does not support MTU 9000 on the TGW and VMware underlay, disable them:
+| Setting | Default | What to put |
+|---|---|---|
+| `REGION`, `ZONE` | `eu-de`, `eu-de-1` | The region and zone of your VPC |
+| `TGW_NAME` | `tgw-de` | The name of your existing Transit Gateway |
+| `VMWARE_L2VPN_HOST_IP` | `10.134.159.122` | The address the L2 VPN Host gets on the classic transport VLAN |
+| `CLASSIC_TRANSPORT_SUBNET`, `CLASSIC_TRANSPORT_GATEWAY` | `10.134.159.120/29`, `10.134.159.121` | The portable subnet of that VLAN and its gateway |
+| `NSX_T0_GATEWAY`, `NSX_OVERLAY_TZ` | `T0-workload-vcsvsan`, `vcsvsan-tz-vm-overlay` | The names of your NSX T0 gateway and overlay transport zone |
+| `VMWARE_DATASTORE`, `VMWARE_CLUSTER` | empty | Leave empty to use the ones the script finds in vCenter |
+
+Jumbo frames are disabled by default (`JUMBO_FRAMES="false"`, MTU 1500 on the underlay). If your Transit Gateway and VMware underlay support MTU 9000, enable them in the same file:
 ```bash
 # In scripts/build/00-vpc.conf
-JUMBO_FRAMES="false"
+JUMBO_FRAMES="true"
 ```
+
+In the rest of this tutorial, `<vmware-host-ip>` means the value of `VMWARE_L2VPN_HOST_IP`.
 
 ## Step 1: Generate SSH Key
 
@@ -227,7 +249,7 @@ The expected output is:
 ```
 [INFO]  Creating security group 'l2ext-sg'
 [INFO]  Security group created: r010-...
-[INFO]  Adding SG rule: inbound icmp_tcp_udp from 10.134.159.122/32
+[INFO]  Adding SG rule: inbound icmp_tcp_udp from <vmware-host-ip>/32
 [INFO]  Adding SG rule: inbound icmp from 0.0.0.0/0
 ```
 
@@ -263,6 +285,8 @@ To check the result, run:
 ssh -i state/l2ext_key ubuntu@192.168.20.4 "hostname"
 ```
 The command prints the VSI hostname. If SSH times out, check your VPN connection.
+
+The VSI gets its address from Subnet B. The script stores it as `L2VPN_PRIVATE_IP` in `state/resources.env`. This tutorial uses 192.168.20.4, the address the VSI received when the scripts were written. If yours differs, use yours in every `ssh` command that follows.
 
 **If it fails:**
 - **Instance creation fails:** Check that the image name (`ibm-ubuntu-22-04`) and profile (`cx2-2x4`) exist in your region: `ibmcloud is images --visibility public | grep ubuntu`
