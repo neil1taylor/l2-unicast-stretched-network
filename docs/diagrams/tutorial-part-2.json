@@ -5,21 +5,15 @@
    "id": "vpc",
    "type": "vpc",
    "label": "IBM Cloud VPC",
-   "x": 40,
-   "y": 150,
-   "w": 560,
-   "h": 520
+   "fit": true
   },
   {
    "id": "vmw",
    "type": "enterprise",
    "label": "VMware on-premises",
-   "x": 860,
-   "y": 150,
-   "w": 420,
-   "h": 520,
    "color": "#8D8D8D",
-   "muted": true
+   "muted": true,
+   "fit": true
   }
  ],
  "nodes": [
@@ -27,35 +21,40 @@
    "id": "tp",
    "icon": "IdentityAccessManagement",
    "label": "Trusted profile",
-   "x": 100,
-   "y": 250,
+   "x": 460,
+   "y": 60,
+   "in": "vpc",
    "new": true,
-   "callout": 1
-  },
-  {
-   "id": "rt",
-   "icon": "Router",
-   "label": "Egress custom route\n0.0.0.0/0 to L2 VPN VSI",
-   "x": 330,
-   "y": 250,
-   "new": true,
-   "callout": 2
+   "callout": 1,
+   "label_side": "right"
   },
   {
    "id": "tv",
    "icon": "VirtualServer",
    "label": "Test VSIs\n192.168.10.0/24",
-   "x": 100,
-   "y": 460,
+   "x": 40,
+   "y": 220,
+   "in": "vpc",
    "new": true,
    "callout": 3
+  },
+  {
+   "id": "rt",
+   "icon": "Router",
+   "label": "Egress custom route\n0.0.0.0/0 to L2 VPN VSI",
+   "x": 250,
+   "y": 220,
+   "in": "vpc",
+   "new": true,
+   "callout": 2
   },
   {
    "id": "l2",
    "icon": "VirtualServer",
    "label": "L2 VPN VSI\nbridge and route daemon",
-   "x": 330,
-   "y": 460,
+   "x": 460,
+   "y": 220,
+   "in": "vpc",
    "new": true,
    "callout": 4
   },
@@ -64,33 +63,46 @@
    "icon": "TransitGateway",
    "label": "Transit Gateway\ntgw-de",
    "x": 720,
-   "y": 460,
+   "y": 220,
    "muted": true
   },
   {
    "id": "host",
    "icon": "VirtualServer",
    "label": "L2 VPN Host\ntunnel",
-   "x": 1000,
-   "y": 460,
+   "x": 920,
+   "y": 220,
+   "in": "vmw",
    "new": true,
    "callout": 5
   }
  ],
  "edges": [
   {
-   "from": "tv",
+   "from": "tp",
    "to": "l2",
-   "label": "VPC fabric"
+   "label": "authorizes route daemon"
+  },
+  {
+   "from": "tv",
+   "to": "rt",
+   "label": "outbound traffic"
+  },
+  {
+   "from": "rt",
+   "to": "l2",
+   "label": "next hop"
   },
   {
    "from": "l2",
    "to": "tgw",
+   "arrow": "both",
    "label": "WireGuard"
   },
   {
    "from": "tgw",
-   "to": "host"
+   "to": "host",
+   "arrow": "both"
   }
  ],
  "legend": [
@@ -100,8 +112,5 @@
   "3  Step 9: test VSIs on Subnet A",
   "4  Step 10: L2 VPN VSI configured",
   "5  Step 11: VMware tunnel configured; step 12 runs the tests"
- ],
- "legend_width": 560,
- "width": 1320,
- "height": 990
+ ]
 }

@@ -5,10 +5,7 @@
    "id": "vpc",
    "type": "vpc",
    "label": "IBM Cloud VPC, Subnet A 192.168.10.0/24",
-   "x": 40,
-   "y": 180,
-   "w": 1200,
-   "h": 380
+   "fit": true
   }
  ],
  "nodes": [
@@ -16,8 +13,9 @@
    "id": "a",
    "icon": "VirtualServer",
    "label": "l2test-vsi-1",
-   "x": 140,
-   "y": 310,
+   "x": 40,
+   "y": 120,
+   "in": "vpc",
    "new": true,
    "callout": 1
   },
@@ -25,15 +23,17 @@
    "id": "f",
    "icon": "Router",
    "label": "VPC fabric\nproxy-ARP, no broadcast,\nTTL not decremented",
-   "x": 560,
-   "y": 310
+   "x": 330,
+   "y": 120,
+   "in": "vpc"
   },
   {
    "id": "b",
    "icon": "VirtualServer",
    "label": "l2test-vsi-2",
-   "x": 980,
-   "y": 310,
+   "x": 640,
+   "y": 120,
+   "in": "vpc",
    "new": true,
    "callout": 2
   }
@@ -46,15 +46,13 @@
   },
   {
    "from": "f",
-   "to": "b"
+   "to": "b",
+   "label": "delivered"
   }
  ],
  "legend": [
   "Bold: the two test VSIs",
   "1  Sender: ARP is answered by the fabric",
   "2  Receiver: gets packets only when the API reserves the address"
- ],
- "legend_width": 560,
- "width": 1280,
- "height": 640
+ ]
 }
