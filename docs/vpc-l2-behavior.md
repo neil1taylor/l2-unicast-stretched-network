@@ -1,5 +1,7 @@
 # IBM Cloud VPC L2 Behavior — Empirical Test Results
 
+<!-- evidence: executed where="lab VPC, eu-de-1 (account name not recorded)" date=2026-04-02 -->
+
 Measured behaviour of the IBM Cloud VPC fabric for ARP, broadcast, multicast, VLAN tags, IP spoofing and TTL between two VSIs in one subnet.
 
 ![Diagram: l2test-vsi-1 and l2test-vsi-2 in one VPC subnet exchange ARP and IP packets through the VPC fabric, which answers ARP itself, does not broadcast and does not decrement the TTL.](images/vpc-l2-behavior.drawio.svg)
@@ -21,7 +23,6 @@ IBM Cloud VPC is **not a traditional Layer 2 network**, but it is also **not pur
 | OS | Ubuntu 22.04 LTS |
 | l2test-vsi-1 | 192.168.10.8 (MAC: 02:00:05:bd:03:5a) |
 | l2test-vsi-2 | 192.168.10.9 (MAC: 02:00:06:bd:03:5a) |
-| Date | 2026-04-02 |
 
 ## Results by Category
 
@@ -99,7 +100,7 @@ IBM Cloud VPC is **not a traditional Layer 2 network**, but it is also **not pur
 
 The **kernel** is what rejects the packet — without the IP configured as a local address, the kernel has no route to accept it and silently drops. This is NOT a fabric-level decision. The fabric successfully delivers the packet to the NIC in both cases.
 
-This contradicts the earlier theory in design.md that the fabric uses "hypervisor introspection" or "virtio control virtqueue" to detect guest IP configuration. The fabric's delivery decision is based purely on the API reservation. The observed "doesn't work without IP configured" behavior is a **kernel-level drop, not a fabric-level block**. The tcpdump evidence (packets visible on ens3) proves the fabric delivered successfully.
+The fabric does not inspect the guest's IP configuration. Its delivery decision is based purely on the API reservation. The observed "doesn't work without IP configured" behavior is a **kernel-level drop, not a fabric-level block**. The tcpdump evidence (packets visible on ens3) proves the fabric delivered successfully.
 
 ## 08: MAC Address Validation
 
@@ -150,7 +151,7 @@ This contradicts the earlier theory in design.md that the fabric uses "hyperviso
 
 4. **IP spoofing relaxes source IP validation only:** `allow_ip_spoofing=true` permits egress packets with foreign source IPs. It does NOT relax MAC validation, ARP proxy behavior, or enable broadcast. Source MAC spoofing is always blocked.
 
-5. **Secondary IPs: API controls fabric, guest controls kernel:** The fabric proxy-ARPs and delivers packets based solely on API reservation — guest configuration is NOT required for fabric-level delivery. However, the guest kernel drops packets for IPs it doesn't own. So end-to-end communication requires both API reservation (for fabric) AND guest IP configuration (for kernel acceptance). Guest-only configuration without API reservation fails because the fabric won't proxy-ARP. This overturns the earlier "hypervisor introspection" theory — the fabric doesn't inspect guest state.
+5. **Secondary IPs: API controls fabric, guest controls kernel:** The fabric proxy-ARPs and delivers packets based solely on API reservation — guest configuration is NOT required for fabric-level delivery. However, the guest kernel drops packets for IPs it doesn't own. So end-to-end communication requires both API reservation (for fabric) AND guest IP configuration (for kernel acceptance). Guest-only configuration without API reservation fails because the fabric won't proxy-ARP. The fabric does not inspect guest state.
 
 6. **Non-IP ethertypes are dropped:** Only IP (0x0800) and ARP (0x0806) frames are forwarded. All other ethertypes (including 802.1Q-tagged frames) are silently dropped.
 

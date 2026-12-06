@@ -1,5 +1,7 @@
 # Connect and test a stretched L2 network from VMware to VPC
 
+<!-- evidence: none -->
+
 Create the trusted profile, routes and test VSIs, configure both tunnel ends and run the tests. Part 2 of 2; it starts at Step 7.
 
 ![Diagram: steps 7 to 12 build a trusted profile, an egress custom route, test VSIs, the L2 VPN VSI configuration and the VMware tunnel, which connect through the Transit Gateway.](images/tutorial-part-2.drawio.svg)
@@ -13,7 +15,7 @@ By the end of the two parts you will have:
 - Two test VSIs in the VPC and two VMs in VMware that reach each other across the tunnel.
 - A passing test run for every layer of the stack.
 
-For the technical deep dive (traffic flows, VPC fabric behavior, troubleshooting), see [design.md](../design.md).
+For the technical deep dive (traffic flows, VPC fabric behavior, troubleshooting), see the design pages in the L2 stretched network guides, which are also in the repository at [design.md](https://github.com/neil1taylor/l2-unicast-stretched-network/blob/main/design.md).
 
 ## Terms used in this tutorial
 
@@ -29,6 +31,7 @@ For the technical deep dive (traffic flows, VPC fabric behavior, troubleshooting
 
 ## Before you begin
 
+- Run every command from the root of the clone of [neil1taylor/l2-unicast-stretched-network](https://github.com/neil1taylor/l2-unicast-stretched-network), as in part 1. `<vmware-host-ip>` means `VMWARE_L2VPN_HOST_IP` in `scripts/build/00-vpc.conf`. The commands use 192.168.20.4 for the L2 VPN VSI; use `L2VPN_PRIVATE_IP` from `state/resources.env` if yours differs.
 - [Deploy a stretched L2 network from VMware to IBM Cloud VPC](tutorial.md) (part 1), steps 1 to 6, completed: the SSH key, VMware setup, VPC and subnets, Transit Gateway connection, security groups and L2 VPN VSI exist.
 
 ## Step 7: Trusted Profile
@@ -64,7 +67,7 @@ The expected output is:
 [INFO]  Subnet A now uses routing table ...
 [INFO]  Egress route created: ...
 [INFO]  Routes on Subnet A routing table:
-  egress-via-l2vpn: 0.0.0.0/0 → 192.168.20.4
+  l2ext-egress-via-l2vpn: 0.0.0.0/0 → 192.168.20.4
 ```
 
 To check the result, run:
@@ -170,10 +173,10 @@ ssh -i state/l2ext_key ubuntu@192.168.20.4 "ping -c 3 172.16.255.2"
 ssh -i state/l2ext_key ubuntu@192.168.20.4 "ping -c 3 192.168.10.50"
 ```
 
-Both show 0% packet loss. If the WireGuard ping fails but the tunnel was UP, check that the Transit Gateway is routing 10.134.159.120/29 (classic VLAN 832) correctly via the BCR.
+Both show 0% packet loss. If the WireGuard ping fails but the tunnel was UP, check that the Transit Gateway is routing the classic transport subnet (`CLASSIC_TRANSPORT_SUBNET` in `00-vpc.conf`) correctly via the BCR, the backbone router of the classic network.
 
 **If it fails:**
-- **SSH to VMware fails:** The script connects via jump host (`-J ubuntu@192.168.20.4`). Make sure the WireGuard tunnel from step 10 is up and 10.134.159.122 is reachable from the L2 VPN VSI.
+- **SSH to VMware fails:** The script connects via jump host (`-J ubuntu@192.168.20.4`). Make sure the WireGuard tunnel from step 10 is up and `<vmware-host-ip>` is reachable from the L2 VPN VSI.
 - **WireGuard tunnel not UP:** Check that security group allows UDP 51820 inbound (script 05). Verify the VMware host firewall isn't blocking it.
 - **Bridge ping fails:** WireGuard may be up but VXLAN is misconfigured. Check `bridge fdb show dev vxlan0` on both sides.
 
@@ -187,17 +190,18 @@ bash scripts/test/run-all.sh
 
 The table lists what each stage tests.
 
-| Stage | What it checks | Pass criteria |
-|-------|---------------|---------------|
-| 01 - Tunnel | WireGuard connectivity (172.16.255.x) | 0% packet loss |
-| 02 - Bridge FDB | MAC learning across the bridge | Dynamic MAC entries on vxlan0 port |
-| 03 - ARP Verify | ARP resolution for VMware VMs from VPC | ARP replies received |
-| 04 - E2E Ping | Full path: VPC ↔ VMware via bridge | Ping from L2 VPN VSI to VMware VMs succeeds |
-| 05 - VXLAN Health | WireGuard handshake, VXLAN counters, bridge ports | All counters non-zero, ports attached |
+| Stage | What it checks |
+|---|---|
+| 1 - WireGuard + VXLAN Bridge | The tunnel and bridge connect the two sides |
+| 2 - Bridge FDB Verification | The bridge learns MAC addresses across the tunnel |
+| 3 - Routing Health | The route daemon runs, /32 routes and policy routing exist, proxy ARP is on and the default route is correct |
+| 4 - ARP Suppression | The bridge answers ARP locally from its cache |
+| 5 - End-to-End Ping (VMware VMs) | The L2 VPN VSI and the test VSIs reach the VMware VMs |
+| 6 - End-to-End TCP (VMware VMs) | TCP connections between VPC and the VMware VMs work |
+| 7 - Internet via VMware T1/T0 | Internet traffic leaves through the VMware T1 and T0 gateways, and the external address is the T0 source NAT address |
+| 8 - WireGuard/VXLAN/Bridge Health | The WireGuard handshake, the VXLAN counters and the bridge ports are healthy |
 
-The script prints one `[PASS]` line for each item it completes and ends with an `[INFO]` line saying the step is complete. A `[FAIL]` line names the check that failed.
-
-Every stage shows `PASSED`. If any stage fails, the output shows the specific check that failed — fix that before continuing.
+The summary at the end lists each stage with `PASS`, `FAIL` or `SKIP`. If a stage shows `FAIL`, the output before the summary names the check that failed; fix that before continuing. Stage 9 shows `SKIP` unless you run the migration test.
 
 ### Migration test (optional)
 
@@ -207,9 +211,7 @@ This test simulates migrating VM-A from VMware to VPC — powers off the VM, pro
 bash scripts/test/run-all.sh --with-migration
 ```
 
-This adds stage 06 which takes several minutes (VSI provisioning + bandwidth tests). Expected bandwidth:
-- Pre-migration (through tunnel): 200-400 Mbps
-- Post-migration (VPC local): 2-5 Gbps
+This adds stage 9, which takes several minutes (VSI provisioning and bandwidth tests). The script prints the iperf3 bandwidth through the tunnel before the move, the bandwidth inside the VPC after it, and the ratio between them. The test passes when VM-A and VM-B are reachable after the move. The bandwidth figures depend on the instance profile and are not checked.
 
 ---
 
@@ -249,7 +251,7 @@ Tear down tunnel only (keep VPC resources)::
 ssh -i state/l2ext_key ubuntu@192.168.20.4 "sudo systemctl stop l2vpn-route-daemon; sudo ip link del br0; sudo ip link del wg0"
 
 # Remove bridge and WireGuard on VMware side (via jump host)
-ssh -i state/l2ext_key -J ubuntu@192.168.20.4 ubuntu@10.134.159.122 "sudo ip link del br0; sudo ip link del wg0"
+ssh -i state/l2ext_key -J ubuntu@192.168.20.4 ubuntu@<vmware-host-ip> "sudo ip link del br0; sudo ip link del wg0"
 ```
 Then re-run scripts 10 and 11 to rebuild.
 
@@ -315,7 +317,7 @@ If the route still doesn't appear, check the daemon logs for API errors.
 This usually means the Transit Gateway routing is broken. Check:
 ```bash
 # From L2 VPN VSI
-ssh -i state/l2ext_key ubuntu@192.168.20.4 "ping -c 3 10.134.159.122"
+ssh -i state/l2ext_key ubuntu@192.168.20.4 "ping -c 3 <vmware-host-ip>"
 ```
-If this fails, the issue is at the TGW/BCR/classic VLAN layer, not the tunnel. Check that the classic VLAN 832 portable subnet (10.134.159.120/29) is routable via the BCR and TGW.
+If this fails, the issue is at the TGW/BCR/classic VLAN layer, not the tunnel. Check that the classic portable subnet (`CLASSIC_TRANSPORT_SUBNET` in `00-vpc.conf`) is routable via the BCR and TGW.
 

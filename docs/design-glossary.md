@@ -1,5 +1,7 @@
 # Glossary of layer 2, tunnelling and VPC networking terms
 
+<!-- evidence: none -->
+
 Definitions of the layer 2, tunnelling, VPC and NSX terms used in the design of a unicast stretched network between VMware and IBM Cloud VPC.
 
 ![Diagram: the bridge, VXLAN and WireGuard interfaces on the L2 VPN VSI and the L2 VPN Host, the Transit Gateway between them, the VPC fabric on Subnet A and the NSX T1 gateway.](images/design-glossary.drawio.svg)

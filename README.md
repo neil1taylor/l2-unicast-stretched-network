@@ -1,5 +1,7 @@
 # L2 Unicast Stretched Network: VMware to IBM Cloud VPC
 
+<!-- evidence: none -->
+
 Migrate VMs one at a time from VMware on-premises to IBM Cloud VPC and keep their IP addresses, using a unicast-only stretched layer 2 network.
 
 ![Diagram: the L2 VPN VSI in VPC and the L2 VPN Host in VMware are joined by a WireGuard tunnel through the Transit Gateway, so VSIs and VMs share 192.168.10.0/24.](docs/images/design.drawio.svg)
@@ -126,7 +128,7 @@ This eliminates the MTU penalty from tunnel encapsulation (inner MTU goes from 1
 | `09-test-vsi-provision.sh` | Test VSIs on Subnet A |
 | `10-configure-l2vpn-vsi.sh` | WireGuard + VXLAN bridge on L2 VPN VSI, deploy route daemon |
 | `11-configure-vmware-tunnel.sh` | WireGuard + VXLAN bridge on VMware L2 VPN Host, static ARP entries |
-| `12-deploy-health-server.sh` | Deploy health & config web UI to both L2 VPN devices ([docs](docs/health-ui.md)) |
+| `12-deploy-health-server.sh` | Deploy health & config web UI to both L2 VPN devices ([docs](https://github.com/neil1taylor/l2-unicast-stretched-network/blob/main/docs/health-ui.md)) |
 | `99-teardown.sh` | Delete all resources in reverse dependency order |
 
 ### Daemon (deployed to L2 VPN VSI by script 10)
@@ -150,17 +152,21 @@ This eliminates the MTU penalty from tunnel encapsulation (inner MTU goes from 1
 
 | Test | What it verifies |
 |------|-----------------|
-| `01-tunnel.sh` | WireGuard tunnel connectivity |
+| `01-tunnel.sh` | WireGuard tunnel and VXLAN bridge connectivity |
 | `02-bridge-fdb.sh` | Bridge FDB entries and MAC learning |
-| `03-arp-verify.sh` | ARP resolution across the tunnel |
-| `04-e2e-ping.sh` | End-to-end ping (VPC ↔ VMware) |
-| `05-vxlan-health.sh` | VXLAN tunnel health and counters |
-| `06-migration.sh` | Full migration flow with iperf3 bandwidth comparison |
-| `run-all.sh` | Runs all stages; `--with-migration` includes stage 6 |
+| `03-routing-health.sh` | Route daemon, /32 routes, policy routing, proxy ARP and default route |
+| `04-arp-verify.sh` | ARP suppression: the bridge answers ARP from its cache |
+| `05-e2e-ping.sh` | End-to-end ping (VPC ↔ VMware) |
+| `06-e2e-tcp.sh` | End-to-end TCP (VPC ↔ VMware) |
+| `07-internet-via-vmware.sh` | Internet egress through the VMware T1 and T0 gateways |
+| `08-vxlan-health.sh` | VXLAN tunnel health and counters |
+| `09-migration.sh` | Full migration flow with iperf3 bandwidth comparison |
+| `run-all.sh` | Runs stages 1 to 8; `--with-migration` adds stage 9 |
 
 ## Documentation
 
-- **[docs/tutorial.md](docs/tutorial.md)** and **[part 2](docs/tutorial-part-2.md)** — Step-by-step deployment guide in two parts: prerequisites, each step with expected output, verification, troubleshooting, teardown, and recovery
+- **[Tutorial part 1](https://github.com/neil1taylor/l2-unicast-stretched-network/blob/main/docs/tutorial.md)** and **[part 2](https://github.com/neil1taylor/l2-unicast-stretched-network/blob/main/docs/tutorial-part-2.md)** — Step-by-step deployment guide in two parts: prerequisites, each step with expected output, verification, troubleshooting, teardown, and recovery
 - **[design.md](design.md)** — Full technical design: HCX comparison, VPC fabric internals, all 6 traffic flows, /32 route architecture, performance considerations, troubleshooting
-- **[docs/vpc-l2-behavior.md](docs/vpc-l2-behavior.md)** — VPC L2 fabric behavior findings from testing
-- **[docs/health-ui.md](docs/health-ui.md)** — Health & config web UI: deployment, API reference, config change workflow, troubleshooting
+- **[Terraform and Ansible guide](docs/terraform-ansible-guide.md)** — The same deployment with Terraform and Ansible instead of the numbered scripts
+- **[VPC L2 behavior](docs/vpc-l2-behavior.md)** — VPC L2 fabric behavior findings from testing
+- **[Health UI](https://github.com/neil1taylor/l2-unicast-stretched-network/blob/main/docs/health-ui.md)** — Health & config web UI: deployment, API reference, config change workflow, troubleshooting

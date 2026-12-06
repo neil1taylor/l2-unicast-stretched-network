@@ -1,5 +1,7 @@
 # Deploy a stretched L2 network with Terraform and Ansible
 
+<!-- evidence: none -->
+
 Deploy the stretched L2 network between VMware and IBM Cloud VPC with Terraform and Ansible, as an alternative to the numbered bash scripts.
 
 By the end of this guide you will have:
@@ -26,6 +28,16 @@ Both approaches produce the same result. The Terraform and Ansible path adds dec
 
 ## Before you begin
 
+### Get the repository
+
+The Terraform code, the Ansible playbooks, the `Makefile` and the helper scripts are in the public repository [neil1taylor/l2-unicast-stretched-network](https://github.com/neil1taylor/l2-unicast-stretched-network). Clone it and run every command in this guide from the root of the clone:
+
+```bash
+git clone https://github.com/neil1taylor/l2-unicast-stretched-network.git
+cd l2-unicast-stretched-network
+```
+
+The guide reads your credentials from a `.env` file in the root of the clone. Its contents are listed in step 1 of the [stretched network tutorial](https://github.com/neil1taylor/l2-unicast-stretched-network/blob/main/docs/tutorial.md).
 
 ### Tools
 
@@ -46,9 +58,9 @@ brew install ibmcloud-cli
 
 The following must already exist before running Terraform:
 
-- **Transit Gateway** (`tgw-de`) with connectivity to the VMware environment
+- **Transit Gateway** (named `tgw-de` in the defaults; set `tgw_name` if yours differs) with connectivity to the VMware environment
 - **VMware vCenter** and **NSX Manager** accessible from your workstation (via VPN)
-- **T0 gateway** (`T0-workload-vcsvsan`) with private and public uplinks configured
+- **T0 gateway** (named `T0-workload-vcsvsan` in the defaults; set `nsx_t0_gateway` if yours differs) with private and public uplinks configured
 - **VPN access** to reach VPC private IPs and the VMware management network
 
 ### NSX T0 Discovery
@@ -64,21 +76,24 @@ To find these, check the NSX Manager UI or run:
 # Source credentials
 source .env
 
+# The name of your T0 gateway, as set in nsx_t0_gateway
+T0_NAME="T0-workload-vcsvsan"
+
 NSX_AUTH=$(echo -n "${NSX_Manager_username}:${NSX_Manager_password}" | base64)
 NSX_URL="https://${NSX_Manager_IP_address}"
 
 # Private uplink IP
-curl -sk "${NSX_URL}/policy/api/v1/infra/tier-0s/T0-workload-vcsvsan/locale-services/T0-workload-vcsvsan-SR/interfaces" \
+curl -sk "${NSX_URL}/policy/api/v1/infra/tier-0s/${T0_NAME}/locale-services/${T0_NAME}-SR/interfaces" \
   -H "Authorization: Basic $NSX_AUTH" | jq '.results[] | select(.display_name | test("private-uplink")) | .subnets[0].ip_addresses[0]'
 
 # Public SNAT IP (from existing non-l2ext NAT rules)
-curl -sk "${NSX_URL}/policy/api/v1/infra/tier-0s/T0-workload-vcsvsan/nat/USER/nat-rules" \
+curl -sk "${NSX_URL}/policy/api/v1/infra/tier-0s/${T0_NAME}/nat/USER/nat-rules" \
   -H "Authorization: Basic $NSX_AUTH" | jq '[.results[] | select(.action=="SNAT") | .translated_network] | unique'
 ```
 
 ## Step 1: Set credentials
 
-Terraform reads credentials from environment variables prefixed with `TF_VAR_`. The easiest approach is to create a wrapper script that maps your existing `.env` values:
+Terraform reads credentials from environment variables prefixed with `TF_VAR_`. Create a wrapper script that maps your existing `.env` values to those variables:
 
 ```bash
 # Create terraform/env.sh (this file is gitignored)
@@ -110,8 +125,8 @@ source terraform/env.sh
 Edit `terraform/terraform.tfvars` and uncomment the last two lines with your discovered values:
 
 ```hcl
-nsx_t0_private_uplink_ip = "10.85.32.68"      # your T0 private uplink IP
-nsx_t0_public_snat_ip    = "158.177.127.5"     # your dedicated public SNAT IP
+nsx_t0_private_uplink_ip = "<t0-private-uplink-ip>"   # the private uplink IP you found
+nsx_t0_public_snat_ip    = "<t0-public-snat-ip>"       # the dedicated public SNAT IP you found
 ```
 
 ## Step 3: Review defaults
@@ -192,7 +207,7 @@ Before running Ansible, confirm you can reach the L2 VPN VSI:
 ssh -i state/tf_l2ext_key -o StrictHostKeyChecking=no ubuntu@<L2VPN_IP> hostname
 ```
 
-The IP is shown in the inventory output from Step 6, or run:
+`<L2VPN_IP>` is the address of the L2 VPN VSI. The inventory output from step 6 shows it, or run:
 
 ```bash
 terraform -chdir=terraform output l2vpn_private_ip
@@ -280,9 +295,9 @@ Run `terraform -chdir=terraform plan` and inspect the diff. Common causes:
 # Test VPC VSI access directly
 ssh -i state/tf_l2ext_key -o StrictHostKeyChecking=no ubuntu@<L2VPN_IP> hostname
 
-# Test VMware access via jump host
+# Test VMware access via jump host (`<vmware-host-ip>` is `vmware_l2vpn_host_ip` in `terraform.tfvars`)
 ssh -i state/tf_l2ext_key -o StrictHostKeyChecking=no \
-  -o ProxyJump=ubuntu@<L2VPN_IP> ubuntu@10.134.159.122 hostname
+  -o ProxyJump=ubuntu@<L2VPN_IP> ubuntu@<vmware-host-ip> hostname
 ```
 
 If VPC VSI is unreachable, check:
@@ -352,4 +367,4 @@ make apply
 | VNI operations | Raw VPC REST API | Native Terraform resources |
 | WireGuard keys | Generated on-host, exchanged between scripts 10-11 | Generated in Terraform, deployed by Ansible |
 
-Both approaches are maintained in parallel. Use whichever fits your workflow.
+Both approaches are maintained in the repository.
