@@ -4,7 +4,7 @@ The six traffic flows of the stretched layer 2 network, the gateway each one use
 
 ![Diagram: a packet from VM-A on VMware passes the L2 VPN Host bridge, the WireGuard tunnel through the Transit Gateway and the L2 VPN VSI, and reaches test-vsi-1 in VPC. The reverse flow uses TEE and DROP.](images/design-traffic-flows.drawio.svg)
 
-[Download the diagram](images/design-traffic-flows.drawio.svg) to edit it in draw.io. Bold names are on the VM to VSI flow. The numbers match the key in the diagram: 1 is the flow from the VM and 2 is the flow back to the VM.
+[Download the diagram](images/design-traffic-flows.drawio.svg) to edit it in draw.io. Bold names are on the VM to VSI flow. The numbers match the key in the diagram: 1 is the flow from the VM (solid line), 2 is the flow back to the VM (dashed line) and 3 is test-vsi-1, the VSI at both ends.
 
 ## Terms used in this page
 

@@ -5,21 +5,15 @@
    "id": "vpc",
    "type": "vpc",
    "label": "IBM Cloud VPC",
-   "x": 40,
-   "y": 180,
-   "w": 560,
-   "h": 420
+   "fit": true
   },
   {
    "id": "vmw",
    "type": "enterprise",
    "label": "VMware on-premises",
-   "x": 760,
-   "y": 180,
-   "w": 480,
-   "h": 420,
    "color": "#8D8D8D",
-   "muted": true
+   "muted": true,
+   "fit": true
   }
  ],
  "nodes": [
@@ -27,41 +21,45 @@
    "id": "vsi",
    "icon": "VirtualServer",
    "label": "test-vsi-1\n192.168.10.5",
-   "x": 100,
-   "y": 250,
+   "x": 40,
+   "y": 120,
+   "in": "vpc",
    "new": true,
-   "callout": 2
+   "callout": 3
   },
   {
    "id": "l2",
    "icon": "VirtualServer",
    "label": "L2 VPN VSI\nbr0, vxlan0, wg0",
-   "x": 100,
-   "y": 440,
+   "x": 300,
+   "y": 120,
+   "in": "vpc",
    "new": true
   },
   {
    "id": "tgw",
    "icon": "TransitGateway",
    "label": "Transit Gateway",
-   "x": 420,
-   "y": 440,
+   "x": 540,
+   "y": 120,
    "muted": true
   },
   {
    "id": "host",
    "icon": "VirtualServer",
    "label": "L2 VPN Host\nbr0, vxlan0, wg0",
-   "x": 800,
-   "y": 440,
+   "x": 740,
+   "y": 120,
+   "in": "vmw",
    "new": true
   },
   {
    "id": "vm",
-   "icon": "VirtualServer",
+   "icon": "VMwareVM",
    "label": "VM-A\n192.168.10.50",
-   "x": 1040,
-   "y": 440,
+   "x": 940,
+   "y": 120,
+   "in": "vmw",
    "new": true,
    "callout": 1
   }
@@ -70,29 +68,35 @@
   {
    "from": "vm",
    "to": "host",
-   "label": "1  VM to VSI starts here"
+   "label": "1  VM to VSI starts"
   },
   {
    "from": "host",
    "to": "tgw",
+   "arrow": "both",
    "label": "WireGuard"
   },
   {
    "from": "tgw",
-   "to": "l2"
+   "to": "l2",
+   "arrow": "both"
   },
   {
    "from": "l2",
    "to": "vsi",
-   "label": "delivered by /32 route"
+   "label": "1  /32 route"
+  },
+  {
+   "from": "vsi",
+   "to": "l2",
+   "dashed": true,
+   "label": "2  TEE + DROP"
   }
  ],
  "legend": [
-  "Bold: components on the VM to VSI flow",
-  "1  VM to VSI: bridge, tunnel, L2 VPN VSI, then the VPC fabric",
-  "2  VSI to VM runs the other way using TEE+DROP"
- ],
- "legend_width": 560,
- "width": 1280,
- "height": 640
+  "Bold: components on the flows; solid line: VM to VSI; dashed line: VSI to VM",
+  "1  VM to VSI: bridge, tunnel, L2 VPN VSI, then the VPC fabric delivers it by a /32 route",
+  "2  VSI to VM runs the other way using TEE+DROP",
+  "3  test-vsi-1 is the VSI at both ends of the two flows"
+ ]
 }

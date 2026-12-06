@@ -4,7 +4,7 @@ Design of a layer 2 network that VMware extends into IBM Cloud VPC with a VXLAN-
 
 ![Diagram: the L2 VPN VSI in a VPC and the L2 VPN Host in VMware each run a bridge, a VXLAN interface and a WireGuard interface. The WireGuard tunnel crosses the Transit Gateway. VSIs in VPC Subnet A and VMs on the NSX segment share 192.168.10.0/24.](docs/images/design.drawio.svg)
 
-[Download the diagram](docs/images/design.drawio.svg) to edit it in draw.io. Bold names are the components of the design; grey is the Transit Gateway that already exists. The numbers match the key in the diagram: 1 is the L2 VPN VSI, 2 is the tunnel, 3 is the L2 VPN Host and 4 is the shared 192.168.10.0/24 network.
+[Download the diagram](docs/images/design.drawio.svg) to edit it in draw.io. Bold names are the components of the design; grey is the Transit Gateway that already exists. The numbers match the key in the diagram: 1 is the shared 192.168.10.0/24 network, 2 is the L2 VPN VSI, 3 is the tunnel and 4 is the L2 VPN Host.
 
 ## Terms used in this page
 

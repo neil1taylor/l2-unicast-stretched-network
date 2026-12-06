@@ -5,121 +5,96 @@
    "id": "vpc",
    "type": "vpc",
    "label": "IBM Cloud VPC",
-   "x": 40,
-   "y": 150,
-   "w": 560,
-   "h": 520
+   "fit": true
   },
   {
    "id": "vmw",
    "type": "enterprise",
    "label": "VMware on-premises",
-   "x": 860,
-   "y": 150,
-   "w": 420,
-   "h": 520,
    "color": "#8D8D8D",
-   "muted": true
+   "muted": true,
+   "fit": true
   }
  ],
  "nodes": [
   {
-   "id": "l2vsi",
+   "id": "tvsi",
    "icon": "VirtualServer",
-   "label": "L2 VPN VSI\nbr0, wg0, vxlan0",
-   "x": 240,
-   "y": 240,
+   "label": "VSIs in VPC\nSubnet A 192.168.10.0/24",
+   "x": 40,
+   "y": 120,
+   "in": "vpc",
    "new": true,
    "callout": 1
   },
   {
-   "id": "tvsi",
+   "id": "l2vsi",
    "icon": "VirtualServer",
-   "label": "VSIs in VPC\nSubnet A 192.168.10.0/24",
-   "x": 240,
-   "y": 470,
+   "label": "L2 VPN VSI\nbr0, wg0, vxlan0",
+   "x": 250,
+   "y": 120,
+   "in": "vpc",
    "new": true,
-   "callout": 4
+   "callout": 2
   },
   {
    "id": "tgw",
    "icon": "TransitGateway",
    "label": "Transit Gateway\ntgw-de",
-   "x": 720,
-   "y": 240,
+   "x": 500,
+   "y": 120,
    "muted": true
   },
   {
    "id": "host",
    "icon": "VirtualServer",
    "label": "L2 VPN Host\nbr0, wg0, vxlan0",
-   "x": 1000,
-   "y": 240,
+   "x": 680,
+   "y": 120,
+   "in": "vmw",
    "new": true,
-   "callout": 3
+   "callout": 4
   },
   {
    "id": "vms",
-   "icon": "VirtualServer",
+   "icon": "VMwareVM",
    "label": "VM-A and VM-B\n192.168.10.0/24",
-   "x": 1000,
-   "y": 470,
+   "x": 880,
+   "y": 120,
+   "in": "vmw",
    "new": true
   }
  ],
  "edges": [
   {
+   "from": "tvsi",
+   "to": "l2vsi",
+   "arrow": "both",
+   "label": "VPC fabric"
+  },
+  {
    "from": "l2vsi",
    "to": "tgw",
-   "label": "2  WireGuard + VXLAN"
+   "arrow": "both",
+   "label": "3  WireGuard"
   },
   {
    "from": "tgw",
-   "to": "host"
-  },
-  {
-   "from": "tvsi",
-   "to": "l2vsi",
-   "label": "VPC fabric",
-   "exit": "left",
-   "entry": "left",
-   "waypoints": [
-    [
-     120,
-     494
-    ],
-    [
-     120,
-     264
-    ]
-   ]
+   "to": "host",
+   "arrow": "both"
   },
   {
    "from": "host",
    "to": "vms",
-   "label": "NSX T1 segment",
-   "exit": "right",
-   "entry": "right",
-   "waypoints": [
-    [
-     1200,
-     264
-    ],
-    [
-     1200,
-     494
-    ]
-   ]
+   "arrow": "both",
+   "label": "NSX T1 segment"
   }
  ],
  "legend": [
   "Bold: the components of the design; grey: the Transit Gateway that already exists",
-  "1  L2 VPN VSI bridges Subnet B to br0",
-  "2  WireGuard and VXLAN tunnel through the Transit Gateway",
-  "3  L2 VPN Host joins the NSX workload segment to the tunnel",
-  "4  VSIs in VPC and VMs in VMware share 192.168.10.0/24"
- ],
- "legend_width": 560,
- "width": 1320,
- "height": 990
+  "1  VSIs in VPC and VMs in VMware share 192.168.10.0/24",
+  "2  L2 VPN VSI bridges Subnet B to br0",
+  "3  WireGuard and VXLAN tunnel through the Transit Gateway",
+  "4  L2 VPN Host joins the NSX workload segment to the tunnel"
+ ]
 }
